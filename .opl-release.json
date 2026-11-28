@@ -1,0 +1,40 @@
+{
+  "schema_version": "opl.release.v1",
+  "subject_id": "u60-pro-companion",
+  "kind": "product",
+  "repository": "gaofeng21cn/u60-pro-companion",
+  "schedule": "daily_patch",
+  "trigger": "tag",
+  "tag_prefix": "v",
+  "tag_suffix": "-companion",
+  "delivery_paths": [
+    "panel",
+    "web",
+    "ui",
+    "esim-agent",
+    "scripts",
+    "sdk",
+    "packaging",
+    "product-version.json",
+    ".github/workflows/release.yml"
+  ],
+  "version_files": [
+    {
+      "path": "product-version.json",
+      "kind": "json"
+    }
+  ],
+  "prepare": [],
+  "verify": [],
+  "lanes": [
+    {
+      "lane": "stable",
+      "workflow": "release.yml",
+      "primary": true,
+      "qualification_required": true,
+      "channel": {
+        "kind": "github_release"
+      }
+    }
+  ]
+}
