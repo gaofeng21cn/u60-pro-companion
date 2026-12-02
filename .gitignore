@@ -15,3 +15,7 @@ prepared*/
 
 esim-agent/target/
 .playwright-cli/
+design-review/
+/fin*.png
+/final-*.png
+*.ppm
