@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="assets/branding/u60-pro-companion-logo.png" alt="U60 Pro Companion logo" width="132" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/u60-pro-companion-logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/u60-pro-companion-logo.png" />
+    <img src="assets/branding/u60-pro-companion-logo.png" alt="U60 Pro Companion logo" width="132" />
+  </picture>
 </p>
 
 # U60 Pro Companion
