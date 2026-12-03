@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/branding/u60-pro-companion-logo.png" alt="U60 Pro Companion logo" width="132" />
+</p>
+
 # U60 Pro Companion
 
 U60 Pro Companion 是中兴 U60 Pro（MU5250）国行 B28 / B31 的增强伴侣系统：保留原厂固件、原厂网页和 ADB，同时把小屏状态、网络控制、代理、组网、套餐台账和设备维护整合到一套体验里。
