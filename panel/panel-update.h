@@ -114,8 +114,15 @@ static void update_sections(cJSON *root) {
  choice(pol_item, "仅 Wi-Fi 自动", "policy", "wifi_only");
  choice(pol_item, "仅手动确认", "policy", "manual");
 
- cJSON *mir = item(s, "update.mirror", "边缘镜像源", "form", *mirror ? mirror : "未设置（使用清单源）", "update.config", 1,
-  "填写 HTTPS 边缘缓存根地址（留空清除）；支持断连时经本机 Mihomo 自动回退");
+ cJSON *mp = item(s, "update.mirror_preset", "快捷镜像源", "choice",
+  !strcmp(mirror, "https://dl.medopl.com") ? "OPL 香港镜像" : (*mirror ? "已自定义地址" : "点击快捷选择"),
+  "update.config", 1, "一键填入香港边缘加速镜像，或清除以使用自定义清单/离线包");
+ cJSON_ReplaceItemInObject(mp, "confirm", cJSON_CreateBool(0));
+ choice(mp, "OPL 香港边缘镜像 (dl.medopl.com)", "mirror_base", "https://dl.medopl.com");
+ choice(mp, "清除边缘镜像（离线/清单源）", "mirror_base", "");
+
+ cJSON *mir = item(s, "update.mirror", "自定义镜像源", "form", *mirror ? mirror : "未设置（使用清单源）", "update.config", 1,
+  "手动填写 HTTPS 边缘缓存根地址（留空清除）；支持断连时经本机 Mihomo 自动回退");
  field(mir, "mirror_base", "HTTPS 镜像根地址", mirror, "text", 0);
 
  char detail[4096];

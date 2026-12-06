@@ -89,6 +89,16 @@ static int sh_round_contains(int x,int y,int x0,int y0,int x1,int y1,int r){
  int cy=y<y0+r?y0+r:y>=y1-r?y1-r-1:y;
  return (x-cx)*(x-cx)+(y-cy)*(y-cy)<=r*r;
 }
+static uint8_t sh_aa_lut[25][24*24];
+static uint8_t sh_aa_lut_ready[25];
+static void sh_aa_lut_ensure(int r){
+ if(r<1||r>24||sh_aa_lut_ready[r])return;
+ for(int v=0;v<r;v++)for(int u=0;u<r;u++){
+  float px=(float)u+.5f,py=(float)v+.5f;
+  sh_aa_lut[r][v*r+u]=(uint8_t)sh_aa_coverage(sqrtf(px*px+py*py)-(float)r);
+ }
+ sh_aa_lut_ready[r]=1;
+}
 static void sh_surface(struct drm_buf*b,int x0,int y0,int x1,int y1,int r,uint16_t c){
  if(sh_theme!=2&&!sh_new_theme()){fill_round(b,x0,y0,x1,y1,r,c);return;}
  /* Opaque neutral cards keep the factory's calm surfaces and smooth edges.
@@ -98,17 +108,20 @@ static void sh_surface(struct drm_buf*b,int x0,int y0,int x1,int y1,int r,uint16
    fill_rect(b,x0+r,y0,x1-r,y0+r,c);
    fill_rect(b,x0,y0+r,x1,y1-r,c);
    fill_rect(b,x0+r,y1-r,x1-r,y1,c);
+   if(r<=24)sh_aa_lut_ensure(r);
    int cy_ranges[2][2]={{y0,y0+r},{y1-r,y1}};
    int cx_ranges[2][2]={{x0,x0+r},{x1-r,x1}};
    for(int qi=0;qi<2;qi++){
     for(int y=cy_ranges[qi][0];y<cy_ranges[qi][1];y++){
      if(y<draw_clip_top||y>=draw_clip_bottom)continue;
      uint16_t*row=(uint16_t*)((uint8_t*)b->map+y*b->pitch);
+     int v=qi?(y-(y1-r)):((y0+r-1)-y);
      for(int qx=0;qx<2;qx++){
       int sx0=cx_ranges[qx][0]<0?0:cx_ranges[qx][0];
       int sx1=cx_ranges[qx][1]>320?320:cx_ranges[qx][1];
       for(int x=sx0;x<sx1;x++){
-       int coverage=sh_aa_coverage(sh_round_distance(x+.5f,y+.5f,x0,y0,x1,y1,r));
+       int u=qx?(x-(x1-r)):((x0+r-1)-x);
+       int coverage=r<=24?sh_aa_lut[r][v*r+u]:sh_aa_coverage(sh_round_distance(x+.5f,y+.5f,x0,y0,x1,y1,r));
        if(coverage)row[x]=sh_mix(row[x],c,coverage);
       }
      }
@@ -692,6 +705,7 @@ static void sh_beacon_settings(struct drm_buf*b,struct app*a){
  int pages=(n+5)/6;if(pages<1)pages=1;if(s->menu_page<0)s->menu_page=0;int page=s->menu_page/SH_PAGE_OFFSET;if(page>=pages)page=pages-1;s->menu_page=page*SH_PAGE_OFFSET;
  s->scroll_offset=&s->menu_page;s->scroll_max=(pages-1)*SH_PAGE_OFFSET;s->scroll_top=SH_BEACON_TOP;s->scroll_bottom=368;
  int first=page*6;
+ int upd_avail=sh_num(sh_get(sh_get(s->snapshot,"data"),"update"),"available_count",0);
  sh_text(b,SH_BEACON_X0,50,s->tab==1?"网络与共享":"常用设置与系统状态",14,SH_MUTED,288);
  for(int k=0;k<6&&first+k<n;k++){
   int i=sh_menu_index(a,first+k),row=k/2,col=k%2,tile_w=(SH_BEACON_X1-SH_BEACON_X0-SH_BEACON_GAP)/2,x=SH_BEACON_X0+col*(tile_w+SH_BEACON_GAP),y=SH_BEACON_TOP+row*96;
@@ -701,18 +715,20 @@ static void sh_beacon_settings(struct drm_buf*b,struct app*a){
   uint16_t icon_color=factory?SH_CYAN:s->tab==1?network_icons[i]:settings_icons[i];
   if(sh_theme==1)icon_color=SH_CYAN;
   sh_surface(b,x,y,x+tile_w,y+86,12,SH_CARD);
+  int is_upd_tile=s->tab==4&&!factory&&!strcmp(sh_settings_sections[i],"update");
   if(factory){sh_icon_line(b,x+20,y+20,x+32,y+20,sh_category_ink(group));sh_icon_line(b,x+20,y+20,x+25,y+15,sh_category_ink(group));sh_icon_line(b,x+20,y+20,x+25,y+25,sh_category_ink(group));}
   else {
    int icon=(first+k)%6;
    if(s->tab==1){const char*id=sh_net_sections[i];icon=!strcmp(id,"wifi")?6:!strcmp(id,"cell")?11:!strcmp(id,"usb")?7:!strcmp(id,"router")?8:!strcmp(id,"clients")?9:10;}
    else if(s->tab==4){const char*id=sh_settings_sections[i];icon=!strcmp(id,"system")?0:!strcmp(id,"battery")?1:!strcmp(id,"usage")?2:!strcmp(id,"esim")?3:!strcmp(id,"band")?4:!strcmp(id,"sms")?5:!strcmp(id,"clients")?9:!strcmp(id,"auth-bypass")?10:!strcmp(id,"signal")?11:!strcmp(id,"sim")?12:!strcmp(id,"diagnostics")?13:14;}
    sh_tile_icon(b,icon,x+15,y+11,icon_color);
-   if(s->tab==4&&!strcmp(sh_settings_sections[i],"update")&&sh_num(sh_get(sh_get(s->snapshot,"data"),"update"),"available_count",0)>0)fill_circle(b,x+tile_w-14,y+16,3,SH_CYAN);
+   if(is_upd_tile&&upd_avail>0)fill_circle(b,x+tile_w-14,y+16,3,SH_CYAN);
   }
   const char*tile_label=factory?"原厂界面":names[i];
   int tile_size=15;if(text_width(tile_label,15)>tile_w-32)tile_size=14;
   sh_text(b,x+16,y+38,tile_label,tile_size,SH_TEXT,tile_w-32);
   const char*tile_note=notes[i];
+  char upd_note[48];
   if(s->tab==1){const char*id=sh_net_sections[i];
    if(!strcmp(id,"wifi"))tile_note="名称、密码与频段";
    else if(!strcmp(id,"usb"))tile_note="数据线与网卡共享";
@@ -722,8 +738,9 @@ static void sh_beacon_settings(struct drm_buf*b,struct app*a){
   if(s->tab==4&&!factory){
    static const char*short_notes[]={"主题、亮度与熄屏","充电、待机与供电","额度与周期用量","载波与信号工具","通知与验证码","限制与恢复自动","卡槽与安全状态","分流与网站测试","配置与切换","Wi-Fi 与 USB 终端","终端认证与放行","通道、槽位与热更"};
    tile_note=short_notes[i];
+   if(is_upd_tile&&upd_avail>0){snprintf(upd_note,sizeof(upd_note),"发现 %d 项更新",upd_avail);tile_note=upd_note;}
   }
-  sh_text(b,x+16,y+62,factory?"备用管理入口":tile_note,14,SH_MUTED,tile_w-32);
+  sh_text(b,x+16,y+62,factory?"备用管理入口":tile_note,14,(is_upd_tile&&upd_avail>0)?SH_CYAN:SH_MUTED,tile_w-32);
   hit_add(a,x,y,x+tile_w,y+86,factory?SH_FACTORY:SH_SECTION+i);
  }
  if(pages>1){
@@ -737,10 +754,15 @@ static void sh_section_list(struct drm_buf*b,struct app*a){
  if(sh_new_theme()){sh_beacon_settings(b,a);return;}
  int n=sh_menu_count(a);const char**names=a->shell.tab==1?sh_net_titles:sh_settings_titles;const char**notes=a->shell.tab==1?sh_net_notes:sh_settings_notes;
  int first=sh_page_begin(a,&a->shell.menu_page,n);
+ int upd_avail=sh_num(sh_get(sh_get(a->shell.snapshot,"data"),"update"),"available_count",0);
  const char*group=a->shell.tab==1?(first?"接入设备":"网络与共享"):(first==0?"常用设置":first==4?"更新、信号与卡槽":"高级与恢复");sh_text(b,16,56,group,14,SH_MUTED,288);
  for(int k=0;k<SH_PAGE_ITEMS&&first+k<n;k++){int i=sh_menu_index(a,first+k),y=80+k*72;
  if(a->shell.tab==4&&i==SH_SETTINGS_LEN)sh_row(b,a,y,"切换到原厂界面","备用管理入口",SH_FACTORY,1,SH_DEVICE_COLOR);
- else sh_row(b,a,y,names[i],notes[i],SH_SECTION+i,1,sh_color_group(a->shell.tab==1?sh_net_sections[i]:sh_settings_sections[i]));}
+ else {
+  const char*row_note=notes[i];char upd_note[48];
+  if(a->shell.tab==4&&!strcmp(sh_settings_sections[i],"update")&&upd_avail>0){snprintf(upd_note,sizeof(upd_note),"发现 %d 项更新",upd_avail);row_note=upd_note;}
+  sh_row(b,a,y,names[i],row_note,SH_SECTION+i,1,sh_color_group(a->shell.tab==1?sh_net_sections[i]:sh_settings_sections[i]));
+ }}
  sh_page_footer(b,a,n);
 }
 static uint16_t sh_detail_val_color(const char*val){

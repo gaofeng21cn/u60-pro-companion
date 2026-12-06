@@ -52,8 +52,11 @@ static void shell_preview_search_tests(struct drm_buf*b,const char*dir){
  cJSON*form=cJSON_CreateObject();cJSON_AddStringToObject(form,"type","form");cJSON_AddStringToObject(form,"label","策略选项");cJSON_AddStringToObject(form,"action","preview.form");cJSON*fs=cJSON_AddArrayToObject(form,"fields"),*field=cJSON_CreateObject();cJSON_AddStringToObject(field,"key","policy");cJSON_AddStringToObject(field,"label","策略名称");cJSON_AddStringToObject(field,"kind","choice");cJSON_AddStringToObject(field,"value","untouched");cJSON_AddItemToObject(field,"choices",cJSON_Duplicate(sh_get(original,"choices"),1));cJSON_AddItemToArray(fs,field);
  sh_open_item(&a,form);cJSON_Delete(form);shell_hit(&a,SH_FIELD);shell_preview_type_search(&a,"JP");assert(sh_choice_count(&a.shell)==24);a.shell.choice_page=252;shell_render(b,&a);shell_preview_hits(&a);shell_preview_write(b,dir,19);shell_hit(&a,SH_CANCEL);assert(a.shell.modal==4&&!strcmp(a.shell.values[0],"untouched"));shell_hit(&a,SH_FIELD);assert(!a.shell.choice_search[0]&&sh_choice_count(&a.shell)==96);shell_preview_type_search(&a,"JP");a.shell.choice_page=252;shell_render(b,&a);shell_hit(&a,SH_CHOICE+6);assert(a.shell.modal==4&&!strcmp(a.shell.values[0],"node-id-025"));assert(!a.shell.choice_search[0]);sh_close(&a);cJSON_Delete(a.shell.snapshot);
 }
+static int shell_preview_same_region_off(struct drm_buf*b,const uint16_t*before,int y_off,int x0,int y0,int x1,int y1){
+ for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++)if(b->map[y*320+x]!=before[(y-y_off)*320+x])return 0;return 1;
+}
 static int shell_preview_same_region(struct drm_buf*b,const uint16_t*before,int x0,int y0,int x1,int y1){
- for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++)if(b->map[y*320+x]!=before[y*320+x])return 0;return 1;
+ return shell_preview_same_region_off(b,before,0,x0,y0,x1,y1);
 }
 static void shell_preview_statusbar(struct drm_buf*b,const char*dir){
  struct app a;shell_preview_fixture(&a);cJSON*d=sh_get(a.shell.snapshot,"data"),*signal=cJSON_GetArrayItem(sh_get(sh_section(&a,"cell"),"items"),0);
@@ -199,32 +202,32 @@ static void shell_preview_beacon(struct drm_buf*b,const char*dir,int theme,int b
 static void shell_preview_motion(struct drm_buf*b,const char*dir){
  struct app a;shell_preview_fixture(&a);sh_theme=3;
  static struct panel_motion motion;
- shell_render(b,&a);memcpy(motion.from,b->map,sizeof(motion.from));
+ shell_render(b,&a);shell_preview_write(b,dir,530);panel_motion_capture_buf(motion.from,b);
  /* Press feedback must precede any action, then disappear when a drag cancels
   * the tap. It must not change the surrounding header or navigation. */
  assert(shell_pointer(&a,60,130,1,0));assert(!a.shell.subpage&&!a.shell.busy);
  shell_render(b,&a);shell_preview_write(b,dir,531);
- assert(!shell_preview_same_region(b,motion.from,16,80,304,204));
- assert(shell_preview_same_region(b,motion.from,0,0,320,80));
- assert(shell_preview_same_region(b,motion.from,0,432,320,480));
+ assert(!shell_preview_same_region_off(b,motion.from,PANEL_MOTION_TOP,16,80,304,204));
+ assert(shell_preview_same_region_off(b,motion.from,PANEL_MOTION_TOP,0,44,320,80));
  assert(shell_pointer(&a,80,130,1,0));shell_render(b,&a);
- assert(shell_preview_same_region(b,motion.from,0,0,320,480));
+ assert(shell_preview_same_region_off(b,motion.from,PANEL_MOTION_TOP,0,44,320,432));
  shell_pointer(&a,80,130,0,1);assert(!a.shell.subpage&&!a.shell.busy);
  shell_pointer(&a,60,130,1,0);shell_pointer(&a,60,130,0,1);
  assert(a.shell.subpage&&!strcmp(a.shell.section,"cell"));
  a.shell.subpage=0;a.shell.section[0]=0;a.shell.tab=4;
- shell_render(b,&a);memcpy(motion.to,b->map,sizeof(motion.to));
+ shell_render(b,&a);panel_motion_capture_buf(motion.to,b);
+ uint16_t chrome_ref[W*H];memcpy(chrome_ref,b->map,sizeof(chrome_ref));
  motion.direction=1;motion.axis=0;
  for(int frame=0;frame<=10;frame++){
   panel_motion_compose(&motion,b,frame*PANEL_MOTION_MS/10);
-  assert(shell_preview_same_region(b,motion.to,0,0,320,44));
-  assert(shell_preview_same_region(b,motion.to,0,432,320,480));
-  if(!frame)assert(shell_preview_same_region(b,motion.from,0,44,320,432));
-  if(frame==10)assert(shell_preview_same_region(b,motion.to,0,0,320,480));
+  assert(shell_preview_same_region(b,chrome_ref,0,0,320,44));
+  assert(shell_preview_same_region(b,chrome_ref,0,432,320,480));
+  if(!frame)assert(shell_preview_same_region_off(b,motion.from,PANEL_MOTION_TOP,0,44,320,432));
+  if(frame==10)assert(shell_preview_same_region(b,chrome_ref,0,0,320,480));
   shell_preview_write(b,dir,520+frame);
  }
  /* Both directions and both axes obey the real framebuffer pitch and do not
-  * touch row padding; only page content moves. */
+  * touch row padding or fixed top/bottom chrome; only page content moves. */
  static uint16_t padded[H*(W+4)];struct drm_buf pb={.map=padded,.pitch=(W+4)*2};
  for(int axis=0;axis<2;axis++)for(int direction=-1;direction<=1;direction+=2){
   motion.axis=axis;motion.direction=direction;
@@ -233,8 +236,9 @@ static void shell_preview_motion(struct drm_buf*b,const char*dir){
    panel_motion_compose(&motion,&pb,elapsed);
    for(int y=0;y<H;y++)for(int x=W;x<W+4;x++)assert(padded[y*(W+4)+x]==0x55aa);
    for(int y=0;y<H;y++)for(int x=0;x<W;x++){
-    if(elapsed==PANEL_MOTION_MS||y<44||y>=432)assert(padded[y*(W+4)+x]==motion.to[y*W+x]);
-    else if(!elapsed)assert(padded[y*(W+4)+x]==motion.from[y*W+x]);
+    if(y<PANEL_MOTION_TOP||y>=PANEL_MOTION_BOTTOM)assert(padded[y*(W+4)+x]==0x55aa);
+    else if(elapsed==PANEL_MOTION_MS)assert(padded[y*(W+4)+x]==motion.to[(y-PANEL_MOTION_TOP)*W+x]);
+    else if(!elapsed)assert(padded[y*(W+4)+x]==motion.from[(y-PANEL_MOTION_TOP)*W+x]);
    }
   }
  }
@@ -244,9 +248,10 @@ static void shell_preview_motion(struct drm_buf*b,const char*dir){
  a.shell.tab=0;render(&preview,&a);assert(!panel_motion.active);
  shell_hit(&a,SH_TAB+4);render(&preview,&a);assert(panel_motion.active);
  panel_motion.began=now_ms()-PANEL_MOTION_MS;render_motion(&preview);assert(!panel_motion.active);
- assert(shell_preview_same_region(b,panel_motion.to,0,0,320,480));
+ assert(shell_preview_same_region_off(b,panel_motion.to,PANEL_MOTION_TOP,0,44,320,432));
  render(&preview,&a);assert(!panel_motion.active);
  /* Cached antialias masks and metrics match the original rasterizer. */
+ assert(GLYPH_CACHE_SIZE >= 1531);
  const uint32_t codepoints[]={0x4e2d,0x56fd,'8',':',' '};
  for(size_t i=0;i<sizeof(codepoints)/sizeof(codepoints[0]);i++){
   struct panel_glyph*g=font_glyph(codepoints[i],20);unsigned char*cached=g->mask;

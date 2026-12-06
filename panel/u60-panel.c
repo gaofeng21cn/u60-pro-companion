@@ -735,8 +735,8 @@ static unsigned char *g_font_data;
 static int g_font_ok;
 /* Cache alpha masks, not coloured pixels: the same glyph remains correct on
  * every palette and pressed surface. Direct mapping bounds both lookup work
- * and memory (512 masks of at most 4096 bytes). */
-#define GLYPH_CACHE_SIZE 512
+ * and memory (1531 prime slots of at most 4096 bytes). */
+#define GLYPH_CACHE_SIZE 1531
 struct panel_glyph {uint32_t cp;float px;int ready,w,h,x,y,left,advance;unsigned char *mask;};
 static struct panel_glyph g_glyphs[GLYPH_CACHE_SIZE];
 static struct panel_glyph *font_glyph(uint32_t cp,float px){
@@ -2000,15 +2000,22 @@ static void draw_toast(struct drm_buf *b, struct app *a)
 	draw_text_clip(b, x0 + 14, y0 + 8, a->toast, 13, COL_TEXT, tw + 4);
 }
 
-/* Navigation reuses two finished logical frames. Animation only copies pixels;
+/* Navigation reuses two finished logical frames (content band only, excluding
+ * fixed 44px status header and 48px nav footer). Animation only copies pixels;
  * it does not rerasterize text, wait in a loop, or start work while idle. */
 #define PANEL_MOTION_MS 160
+#define PANEL_MOTION_TOP 44
+#define PANEL_MOTION_BOTTOM 432
+#define PANEL_MOTION_H (PANEL_MOTION_BOTTOM - PANEL_MOTION_TOP)
 struct panel_view {int tab,subpage,item_page,menu_page,locked,overlay;char section[32];};
 struct panel_motion {
- uint16_t from[W*H],to[W*H];struct panel_view view;
+ uint16_t from[W*PANEL_MOTION_H],to[W*PANEL_MOTION_H];struct panel_view view;
  int ready,active,axis,direction;long began,next;
 };
 static struct panel_motion panel_motion;
+static void panel_motion_capture_buf(uint16_t*dst,const struct drm_buf*src){
+ for(int y=0;y<PANEL_MOTION_H;y++)memcpy(dst+y*W,(const uint8_t*)src->map+(PANEL_MOTION_TOP+y)*src->pitch,W*2);
+}
 static struct panel_view panel_view_read(struct app*a){
  struct panel_shell*s=&a->shell;
  struct panel_view v={.tab=s->tab,.subpage=s->subpage,.item_page=s->item_page,.menu_page=s->menu_page,.locked=s->locked,.overlay=s->modal||s->editor||s->power_open||s->busy};
@@ -2027,20 +2034,21 @@ static int panel_motion_route(struct panel_view before,struct panel_view after,i
 static void panel_motion_compose(struct panel_motion*m,struct drm_buf*b,long elapsed){
  if(elapsed<0)elapsed=0;if(elapsed>PANEL_MOTION_MS)elapsed=PANEL_MOTION_MS;
  float t=(float)elapsed/PANEL_MOTION_MS,u=1-t;
- int top=44,bottom=432,span=m->axis?bottom-top:W,shift=(int)((1-u*u*u)*span+.5f);
- for(int y=0;y<H;y++){
+ int span=m->axis?PANEL_MOTION_H:W,shift=(int)((1-u*u*u)*span+.5f);
+ for(int y=PANEL_MOTION_TOP;y<PANEL_MOTION_BOTTOM;y++){
   uint16_t*row=(uint16_t*)((uint8_t*)b->map+y*b->pitch);
-  if(y<top||y>=bottom||elapsed==PANEL_MOTION_MS){memcpy(row,m->to+y*W,W*2);continue;}
+  int cy=y-PANEL_MOTION_TOP;
+  if(elapsed==PANEL_MOTION_MS){memcpy(row,m->to+cy*W,W*2);continue;}
   if(m->axis){
-   int sy=y+m->direction*shift;const uint16_t*source=m->from;
-   if(sy<top){sy+=span;source=m->to;}else if(sy>=bottom){sy-=span;source=m->to;}
+   int sy=cy+m->direction*shift;const uint16_t*source=m->from;
+   if(sy<0){sy+=span;source=m->to;}else if(sy>=PANEL_MOTION_H){sy-=span;source=m->to;}
    memcpy(row,source+sy*W,W*2);
   }else if(m->direction>0){
-   memcpy(row,m->from+y*W+shift,(W-shift)*2);
-   memcpy(row+W-shift,m->to+y*W,shift*2);
+   memcpy(row,m->from+cy*W+shift,(W-shift)*2);
+   memcpy(row+W-shift,m->to+cy*W,shift*2);
   }else{
-   memcpy(row,m->to+y*W+W-shift,shift*2);
-   memcpy(row+shift,m->from+y*W,(W-shift)*2);
+   memcpy(row,m->to+cy*W+W-shift,shift*2);
+   memcpy(row+shift,m->from+cy*W,(W-shift)*2);
   }
  }
 }
@@ -2053,12 +2061,16 @@ static int render_motion(struct qpic_ctx*d){
 static int render(struct qpic_ctx *d, struct app *a) {
  long draw_started=now_ms();
  struct drm_buf *b=draw_buf(d);hit_reset(a);shell_render(b,a);
- struct panel_view view=panel_view_read(a);int axis=0,direction=0;
- int animate=sh_new_theme()&&panel_motion.ready&&!a->shell.drag_active&&panel_motion_route(panel_motion.view,view,&axis,&direction);
- if(animate)memcpy(panel_motion.from,panel_motion.to,sizeof(panel_motion.from));
- for(int y=0;y<H;y++)memcpy(panel_motion.to+y*W,(uint8_t*)b->map+y*b->pitch,W*2);
- panel_motion.view=view;panel_motion.ready=1;panel_motion.active=animate;
- if(animate){panel_motion.axis=axis;panel_motion.direction=direction;panel_motion.began=now_ms();panel_motion.next=panel_motion.began+16;panel_motion_compose(&panel_motion,b,0);}
+ if(sh_new_theme()){
+  struct panel_view view=panel_view_read(a);int axis=0,direction=0;
+  int animate=panel_motion.ready&&!a->shell.drag_active&&panel_motion_route(panel_motion.view,view,&axis,&direction);
+  if(animate)memcpy(panel_motion.from,panel_motion.to,sizeof(panel_motion.from));
+  panel_motion_capture_buf(panel_motion.to,b);
+  panel_motion.view=view;panel_motion.ready=1;panel_motion.active=animate;
+  if(animate){panel_motion.axis=axis;panel_motion.direction=direction;panel_motion.began=now_ms();panel_motion.next=panel_motion.began+16;panel_motion_compose(&panel_motion,b,0);}
+ }else{
+  panel_motion.ready=0;panel_motion.active=0;
+ }
  int status=drm_flip(d,now_ms()-draw_started);if(status<0)logline("flip failed");return status;
 }
 

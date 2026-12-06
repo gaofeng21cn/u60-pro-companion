@@ -44,8 +44,8 @@ static int menu_priority(cJSON *item,const char *section){
   for(int n=0;n<4;n++)if(!strcmp(menu_str(item,"id"),ids[n]))return n;
  }
  if(!strcmp(section,"update")){
-  static const char *const ids[]={"update.check","update.apply","update.channel","update.slots","update.policy","update.mirror","update.report"};
-  for(int n=0;n<7;n++)if(!strcmp(menu_str(item,"id"),ids[n]))return n;
+  static const char *const ids[]={"update.check","update.apply","update.channel","update.slots","update.policy","update.mirror_preset","update.mirror","update.report"};
+  for(int n=0;n<8;n++)if(!strcmp(menu_str(item,"id"),ids[n]))return n;
  }
  return 10;
 }
