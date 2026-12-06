@@ -460,6 +460,83 @@ def test_manifest_builder_and_offline_hot_update(tmp: pathlib.Path, go_bin: str)
     assert promoted_stage['payload']['channel'] == 'stable'
     assert promoted_stage['payload']['promoted_from'] == pub_canary_doc['payload']['snapshot_id']
 
+    # 6. Verify deprecated --edge-host fails closed and --github-repo uploads first-party assets via gh CLI.
+    dep_res = subprocess.run(
+        [
+            'python3',
+            str(ROOT / 'scripts' / 'publish-channel.py'),
+            '--mode', 'promote',
+            '--canary-manifest', str(pub_out / 'manifest-canary.json'),
+            '--signing-key', str(priv_key),
+            '--trust-roots', str(trust_roots),
+            '--out-dir', str(pub_out),
+            '--edge-host', 'opl-hub-hk',
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert dep_res.returncode != 0
+    assert '--github-repo' in (dep_res.stderr + dep_res.stdout)
+
+    mock_bin = tmp / 'mock-bin'
+    mock_bin.mkdir(parents=True, exist_ok=True)
+    gh_log = tmp / 'gh-calls.log'
+    gh_upload_dir = tmp / 'gh-uploaded'
+    gh_upload_dir.mkdir(parents=True, exist_ok=True)
+    mock_gh = mock_bin / 'gh'
+    mock_gh.write_text(
+        '#!/usr/bin/env python3\n'
+        'import os, pathlib, shutil, sys\n'
+        'args = sys.argv[1:]\n'
+        'with open(os.environ["MOCK_GH_LOG"], "a", encoding="utf-8") as f:\n'
+        '    f.write(" ".join(args) + "\\n")\n'
+        'if len(args) >= 2 and args[0] == "release" and args[1] == "upload":\n'
+        '    out = pathlib.Path(os.environ["MOCK_GH_UPLOAD_DIR"])\n'
+        '    for item in args[3:]:\n'
+        '        if item.startswith("--"):\n'
+        '            continue\n'
+        '        p = pathlib.Path(item)\n'
+        '        if p.is_file():\n'
+        '            shutil.copyfile(p, out / p.name)\n'
+        'sys.exit(0)\n',
+        encoding='utf-8',
+    )
+    mock_gh.chmod(0o755)
+    mock_env = os.environ.copy()
+    mock_env['PATH'] = str(mock_bin) + os.pathsep + mock_env.get('PATH', '')
+    mock_env['MOCK_GH_LOG'] = str(gh_log)
+    mock_env['MOCK_GH_UPLOAD_DIR'] = str(gh_upload_dir)
+
+    subprocess.check_call(
+        [
+            'python3',
+            str(ROOT / 'scripts' / 'publish-channel.py'),
+            '--mode', 'canary',
+            '--allow-dirty',
+            '--include-dirty-git-identity',
+            '--go-bin', go_bin,
+            '--version', '0.2.5',
+            '--release-tag', 'v0.2.5-companion',
+            '--build-dir', str(build_dir),
+            '--lpac-bin', str(lpac_bin),
+            '--artifact-sizes-json', str(sizes_json),
+            '--signing-key', str(priv_key),
+            '--trust-roots', str(trust_roots),
+            '--out-dir', str(pub_out),
+            '--github-repo', 'gaofeng21cn/u60-pro-companion',
+            '--channel-release-tag', 'u60-channel-assets',
+        ],
+        env=mock_env,
+        stdout=subprocess.DEVNULL,
+    )
+    uploaded_names = sorted(p.name for p in gh_upload_dir.iterdir())
+    assert uploaded_names == [
+        'lpac-slot-c2fcf5e4-arm64.tar.gz',
+        'manifest-canary.json',
+        'u60-companion-slot-0.2.5-arm64.tar.gz',
+    ], uploaded_names
+
 
 def main() -> None:
     go_bin = resolve_go_bin()
