@@ -211,8 +211,12 @@ def run_canary(args: argparse.Namespace) -> None:
         cmd += ['--deps-cache-dir', str(args.deps_cache_dir)]
     if args.public_archive:
         cmd += ['--public-archive', str(args.public_archive)]
-    if args.fallback_release_url:
-        cmd += ['--fallback-release-url', args.fallback_release_url]
+    fallback_url = args.fallback_release_url
+    if not fallback_url and args.github_repo:
+        repo = args.github_repo.strip('/')
+        fallback_url = f'https://github.com/{repo}/releases/download/{args.channel_release_tag}'
+    if fallback_url:
+        cmd += ['--fallback-release-url', fallback_url]
     if args.include_dirty_git_identity:
         cmd += ['--include-dirty-git-identity']
 
