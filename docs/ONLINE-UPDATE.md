@@ -67,15 +67,29 @@ Runtime Root: `/data/u60-runtime`
 - **无线实机验收回执导出**：
   - 订阅 `Canary` 通道的测试机在完成在线更新与健康自检后，可直接通过 `update.qualification` 导出不含 IMEI、IP 或配置隐私的 `u60.device-release-qualification.v1` 回执，供 `promote-release.yml` 原子晋升 `Stable` 通道指针。
 
-## 5. 发布与签名命令
+## 5. 发布、签名与边缘一键同步命令
 
 ```sh
 # 1. 初始化或轮换离线签名密钥对（私钥保存在仓库外受保护路径，公钥写入 packaging/update-trust-roots.json）
 python3 scripts/build-channel-manifest.py --init-key <PRIVATE_KEY_FILE>
 
-# 2. 基于当前构建产物生成伴侣槽归档与签名通道清单（输出至 dist/channel/）
-python3 scripts/build-channel-manifest.py \
-  --channel canary \
+# 2. 一键签发 Canary 清单、导出 candidate.json、同步全量 L1/L2/L3 载荷至香港边缘节点并验签探活
+python3 scripts/publish-channel.py \
+  --mode canary \
   --signing-key <PRIVATE_KEY_FILE> \
-  --output-dir dist/channel
+  --public-archive dist/u60-pro-enhanced-v0.2.6-companion.tar.gz \
+  --edge-host opl-hub-hk \
+  --verify-base-url https://dl.medopl.com
+
+# 3. 凭 Canary 真机导出的 qualification.json 强绑定核验并一键晋升 Stable 通道上线
+python3 scripts/publish-channel.py \
+  --mode promote \
+  --canary-manifest dist/channel/manifest-canary.json \
+  --signing-key <PRIVATE_KEY_FILE> \
+  --candidate-dir dist \
+  --qualification <QUALIFICATION_JSON> \
+  --edge-host opl-hub-hk \
+  --verify-base-url https://dl.medopl.com
 ```
+
+默认香港边缘镜像基址为 `https://dl.medopl.com`（提供 `/u60/channels/{canary,stable}/manifest.json` `ETag`/`304` 轮询与 `/u60/{companion,engines,rules}/...` HTTP `Range` 断点续传）。

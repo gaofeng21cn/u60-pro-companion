@@ -131,5 +131,46 @@ const button = text => walk(root).find(n => n.tag === 'button' && n._text === te
   assert.strictEqual(window.__u60EnhancedCache.snapshot, null);
   assert.strictEqual(root.find('.u60-content').kids.length, 0);
   assert(root.find('.u60-notice').text().includes('登录已失效'));
-  console.log('web enhanced: passed; confirmed mode action, navigation cache, refresh, session change and logout');
+  // L2 companion hot-update reconnects smoothly across transient u60-web restart drops.
+  denied = false; config.isLogin = true; session = 'session-reconnect'; location.hash = '#u60_enhanced_more';
+  const timers = []; context.setTimeout = fn => { timers.push(fn); return timers.length; };
+  let dropCount = 0, advImpl = {
+    intervalFor: () => 20000,
+    render: (t, data, advApi) => element('div', 'u60-advanced', 'update view').append(
+      element('button', '', '热更伴侣').on('click', () => advApi.open({
+        label: '热更伴侣', type: 'action', action: 'web.update.apply', args: {target: 'companion', confirm_metered: true}, confirm: true, enabled: true
+      }))
+    )
+  };
+  const origAjax = $.ajax;
+  $.ajax = options => {
+    const req = JSON.parse(options.data)[0], method = req.params[2], args = req.params[3];
+    if (method === 'start') {
+      const job = JSON.parse(args.request);
+      if (job.action === 'state' && dropCount > 0) { dropCount--; return jq(Promise.reject(new Error('reset'))); }
+    }
+    if (method === 'result') {
+      const j = jobs.get(args.id);
+      if (j && j.action === 'web.update.apply') {
+        dropCount = 2;
+        return jq(Promise.resolve([{result: [0, {ok: true, done: true, payload: {ok: true, restarting_web: true, message: '在线热更已完成：companion 0.2.5→0.2.6'}}]}]));
+      }
+    }
+    return origAjax(options);
+  };
+  root = rootPage();
+  vm.runInContext(source, Object.assign(context, {define: (_d, f) => {
+    page = f($, {createRequest: (o, m, a) => ({params: [session, o, m, a]})}, config, model, advImpl);
+  }}));
+  page.init(); await flush();
+  button('热更伴侣').handlers.click();
+  button('应用设置').handlers.click();
+  await flush();
+  assert(root.find('.u60-notice').text().includes('正在自动重连'), 'reconnect banner shown immediately');
+  for (let step = 0; step < 3; step++) {
+    const fn = timers.shift(); assert(fn, 'expected reconnect timer'); fn(); await flush();
+  }
+  assert(!root.find('.u60-notice').attrs.role || root.find('.u60-notice').attrs.role !== 'alert', 'no error alert after reconnect');
+  assert(root.find('.u60-notice').text().includes('0.2.5→0.2.6'), 'final success message retained');
+  console.log('web enhanced: passed; confirmed mode action, navigation cache, refresh, session change, logout and L2 reconnect');
 })().catch(error => { console.error(error); process.exitCode = 1; });

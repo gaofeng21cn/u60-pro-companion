@@ -17,16 +17,18 @@ import (
 )
 
 const (
+	defaultEdgeMirrorBase       = "https://dl.medopl.com"
 	smartCellularAutoLimitBytes = 8 * 1024 * 1024
 	cellularConfirmLimitBytes   = 10 * 1024 * 1024
 	minDataHeadroomBytes        = 12 * 1024 * 1024
 )
 
 type UpdateConfig struct {
-	Channel     string `json:"channel"`
-	Policy      string `json:"policy"`
-	MirrorBase  string `json:"mirror_base,omitempty"`
-	ManifestURL string `json:"manifest_url,omitempty"`
+	Channel        string `json:"channel"`
+	Policy         string `json:"policy"`
+	MirrorBase     string `json:"mirror_base,omitempty"`
+	MirrorExplicit bool   `json:"mirror_explicit,omitempty"`
+	ManifestURL    string `json:"manifest_url,omitempty"`
 }
 
 type QualificationRecord struct {
@@ -142,9 +144,16 @@ func (a *App) loadTrustRoots() TrustRootsFile {
 
 func (a *App) loadUpdateConfig() UpdateConfig {
 	cfg := UpdateConfig{
-		Channel:    "stable",
-		Policy:     "smart",
-		MirrorBase: strings.TrimSpace(os.Getenv("U60_UPDATE_MIRROR_BASE")),
+		Channel: "stable",
+		Policy:  "smart",
+	}
+	if envMirror, hasEnv := os.LookupEnv("U60_UPDATE_MIRROR_BASE"); hasEnv {
+		m := strings.TrimRight(strings.TrimSpace(envMirror), "/")
+		if m == "" || validHTTPSBase(m) {
+			cfg.MirrorBase = m
+		}
+	} else if a.isLiveDeviceEnv() {
+		cfg.MirrorBase = defaultEdgeMirrorBase
 	}
 	b, err := os.ReadFile(filepath.Join(a.runtimeBaseDir(), "state", "config.json"))
 	if err == nil && len(b) <= 16384 {
@@ -156,8 +165,16 @@ func (a *App) loadUpdateConfig() UpdateConfig {
 			if raw.Policy == "smart" || raw.Policy == "wifi_only" || raw.Policy == "manual" {
 				cfg.Policy = raw.Policy
 			}
-			if raw.MirrorBase != "" && validHTTPSBase(raw.MirrorBase) {
-				cfg.MirrorBase = strings.TrimRight(raw.MirrorBase, "/")
+			m := strings.TrimRight(strings.TrimSpace(raw.MirrorBase), "/")
+			if raw.MirrorExplicit {
+				cfg.MirrorExplicit = true
+				if m == "" {
+					cfg.MirrorBase = ""
+				} else if validHTTPSBase(m) {
+					cfg.MirrorBase = m
+				}
+			} else if m != "" && validHTTPSBase(m) {
+				cfg.MirrorBase = m
 			}
 			if raw.ManifestURL != "" && validHTTPSURL(raw.ManifestURL) {
 				cfg.ManifestURL = raw.ManifestURL
@@ -593,6 +610,7 @@ func (a *App) composeUpdateStateResponse(msg string, payload *ChannelManifestPay
 	out["channel"] = cfg.Channel
 	out["policy"] = cfg.Policy
 	out["mirror_base"] = cfg.MirrorBase
+	out["default_mirror_base"] = defaultEdgeMirrorBase
 	out["manifest_url"] = cfg.ManifestURL
 	out["firmware"] = env.Variant
 	out["firmware_version"] = env.FirmwareVersion
@@ -655,10 +673,14 @@ func (a *App) updateConfigSave(args M) M {
 	}
 	if rawMirror, hasMirror := args["mirror_base"]; hasMirror {
 		m := strings.TrimRight(strings.TrimSpace(text(rawMirror)), "/")
+		if m == "default" {
+			m = defaultEdgeMirrorBase
+		}
 		if m != "" && !validHTTPSBase(m) {
 			return fail("镜像源地址必须为合法的 HTTPS URL")
 		}
 		cfg.MirrorBase = m
+		cfg.MirrorExplicit = true
 	}
 	if rawManifestURL, hasM := args["manifest_url"]; hasM {
 		u := strings.TrimSpace(text(rawManifestURL))
@@ -1212,6 +1234,7 @@ func (a *App) updateApply(args M, backgroundTick bool) M {
 	a.pruneAllSlotFamilies()
 	resp := a.composeUpdateStateResponse("在线热更已完成并经健康探针回读确认："+summary, payload)
 	if touched["companion"] {
+		resp["restarting_web"] = true
 		a.scheduleCompanionPostSwitchRestart()
 	}
 	return resp
@@ -1335,6 +1358,7 @@ func (a *App) updateRollback(args M) M {
 	a.pruneAllSlotFamilies()
 	resp := a.composeUpdateStateResponse("已成功回退至上一稳定槽位："+summary, nil)
 	if touched["companion"] {
+		resp["restarting_web"] = true
 		a.scheduleCompanionPostSwitchRestart()
 	}
 	return resp

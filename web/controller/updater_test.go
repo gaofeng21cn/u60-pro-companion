@@ -700,3 +700,60 @@ func TestRangeMismatchResetsPartFile(t *testing.T) {
 		t.Fatal("expected mismatched .part file to be removed")
 	}
 }
+
+func TestDefaultMirrorPresetClearSnapshotAndRestartFlag(t *testing.T) {
+	rig := setupUpdateRig(t)
+
+	// 1. State response always advertises default_mirror_base without creating u60-runtime.
+	st0 := rig.app.dispatch(Request{Action: "web.update.state", Args: M{}})
+	if text(st0["default_mirror_base"]) != defaultEdgeMirrorBase {
+		t.Fatalf("expected default_mirror_base %q, got %v", defaultEdgeMirrorBase, st0["default_mirror_base"])
+	}
+	if _, err := os.Stat(rig.app.runtimeBaseDir()); !os.IsNotExist(err) {
+		t.Fatalf("expected runtime dir not created on readonly state")
+	}
+
+	// 2. Setting mirror_base="default" resolves to defaultEdgeMirrorBase, and clearing sets MirrorExplicit.
+	cfgDef := rig.app.dispatch(Request{Action: "web.update.config", Args: M{"mirror_base": "default"}})
+	if !boolv(cfgDef["ok"]) || text(cfgDef["mirror_base"]) != defaultEdgeMirrorBase {
+		t.Fatalf("expected default mirror applied, got: %v", cfgDef)
+	}
+	// When runtime/state dir exists (written by saveUpdateConfig), screen-snapshot.json is populated automatically.
+	snapPath := filepath.Join(rig.app.runtimeBaseDir(), "state", "screen-snapshot.json")
+	if _, err := os.Stat(snapPath); err != nil {
+		t.Fatalf("expected screen-snapshot.json refreshed when state dir exists: %v", err)
+	}
+	cfgClr := rig.app.dispatch(Request{Action: "web.update.config", Args: M{"mirror_base": ""}})
+	if !boolv(cfgClr["ok"]) || text(cfgClr["mirror_base"]) != "" {
+		t.Fatalf("expected mirror cleared, got: %v", cfgClr)
+	}
+	if loaded := rig.app.loadUpdateConfig(); !loaded.MirrorExplicit || loaded.MirrorBase != "" {
+		t.Fatalf("expected MirrorExplicit=true and empty MirrorBase, got %+v", loaded)
+	}
+
+	// 3. Companion hot-apply response reports restarting_web=true.
+	compArchive := makeTarGz(t, map[string][]byte{
+		"bin/u60-panel":                   []byte("v2-panel"),
+		"bin/panel-control":               []byte("v2-control"),
+		"bin/panel-web":                   []byte("v2-web"),
+		"bin/panel-web-control":           []byte("v2-web-control"),
+		"web-extension/js/u60-enhanced.js": []byte("// v2"),
+		"meta/update-trust-roots.json":    mustJSON(rig.roots),
+		"clash-ui/ui/index.html":          []byte("<html>clash</html>"),
+		"clash-ui/config.example.yaml":    []byte("port: 7890\n"),
+	})
+	signed := buildSignedTestManifest(t, rig.priv, compArchive, makeGzipBytes(t, []byte("mh")), []byte("rule"))
+	rig.app.updateDirectHTTP = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "manifest.json") {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(signed)), Header: http.Header{}}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(compArchive)), Header: http.Header{}}, nil
+		}),
+	}
+	_ = rig.app.dispatch(Request{Action: "web.update.config", Args: M{"channel": "canary", "mirror_base": testRepoBase}})
+	ap := rig.app.dispatch(Request{Action: "web.update.apply", Args: M{"target": "companion"}})
+	if !boolv(ap["ok"]) || !boolv(ap["restarting_web"]) {
+		t.Fatalf("expected restarting_web=true on companion apply, got: %v", ap)
+	}
+}

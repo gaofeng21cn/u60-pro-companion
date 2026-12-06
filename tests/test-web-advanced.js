@@ -186,6 +186,10 @@ for (const want of [
 ]) {
   assert(updateText.includes(want), `missing ${want} in\n${updateText}`);
 }
+findButton(updateViewNode, '一键填入香港边缘镜像').handlers.click();
+assert.deepStrictEqual(opened.pop(), { label: '使用 OPL 香港边缘镜像', type: 'action', action: 'web.update.config', args: { mirror_base: 'https://dl.medopl.com' }, confirm: false, enabled: true });
+const configuredMirrorView = advanced.render('more', Object.assign({}, updateSample, { mirror_base: 'https://dl.medopl.com', default_mirror_base: 'https://dl.medopl.com' }), api);
+assert.strictEqual(findButton(configuredMirrorView, '一键填入香港边缘镜像'), null);
 assert.strictEqual(findButton(updateViewNode, '稳定通道 · 当前').disabled, true);
 findButton(updateViewNode, '先行通道').handlers.click();
 assert.deepStrictEqual(opened.pop(), { label: '切换至先行通道', type: 'action', action: 'web.update.config', args: { channel: 'canary' }, confirm: false, enabled: true });
