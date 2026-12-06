@@ -1,6 +1,21 @@
 # 更新记录
 
-## 未发布：eSTKme 管理经验
+## v0.2.6-companion · 2026-12-06
+
+- **默认香港边缘镜像与一键预设**：Go 控制器真实设备运行时默认预设 `defaultEdgeMirrorBase = https://dl.medopl.com`（支持显式清空保留意图与 `mirror_base: "default"`）；小屏新增「快捷镜像源」1-tap 选择，网页端提供「一键填入香港边缘镜像」按钮；已建槽设备读取更新状态时同步预热 `screen-snapshot.json`。
+- **网页 L2 热更平滑自动重连**：`web.update.apply` / `web.update.rollback` 涉及伴侣壳重启时控制器返回 `restarting_web: true`；网页前端自动切换为温和退避重连探针直至服务恢复，消除 `u60-web restart` 瞬间的红色报错提示。
+- **小屏字形缓存与渲染性能深化**：`u60-panel` 字形缓存从 `512` 扩容至素数 `1531`；`panel_motion` 转场缓存与像素拷贝缩窄至主体内容区（`y = 44..432`），零读写顶底固定栏且非新主题免拷贝；`sh_surface()` 新增 `sh_aa_lut` 角点查表并验证像素级（bit-exact）等价；设置磁贴/列表直接提示待更新数量。
+- **声明式边缘 Pull-Through 收口与一键发布晋升**：新增 `scripts/publish-channel.py` 对接 GitHub Release `u60-channel-assets` 与 `dl.medopl.com` 统一 Pull-Through 缓存（自动为 `companion` / `lpac` 写入 GitHub Release `fallback_urls`、支持 `verify-release-qualification.py` 实机回执核验门禁与 `Stable` 晋升及 60s 缓存等待校验）。
+- **B31 真机公网 OTA 与回执晋升验收**：在一台国行 B31 上不经电脑 USB 推包，直接通过 `https://dl.medopl.com` 完成 `0.2.5 → 0.2.6` 公网热更（`mihomo` 与 `tailscaled` 全程不中断进程、配置指纹不变），导出实机验收回执完成 `Stable` 晋升（`stable-20261206-051135-0.2.6`）并实测二次检查命中 `ETag 304`。
+
+## v0.2.5-companion · 2026-12-06
+
+- **10 秒轮询性能与 IPC 收敛**：重构 `panel-ubus` 单次批量 IPC（统一 `{"ok":true,"data":...}` 包裹格式）与 `panel-control-fast.h`（同轮只读记忆化、纯 C SHA-256、AF_UNIX 直连 Tailscale、0-fork 读取 USB/Wi-Fi/UCI 状态），实机 `panel-control state` 响应进入亚秒级（含 `adb` 约 `411–459 ms`）。
+- **DRM 影子帧缓冲与绘制节流**：小屏绘图切至内存 `shadow_px` 后以 64 位批写旋转提交 DRM dumb buffer，并改为仅在实时页面、电源态、分钟跳变或状态提示切换时重绘。
+- **引擎级多版本槽位与在线热更体系**：上线 `/data/u60-runtime` 四层不可变槽位、Ed25519 离线签名验证、原厂网页只读基线本机合成（公开包零原厂私有文件）、`meta/` 与 `/data/u60-web/public` 元数据隔离、HTTPS 重定向及 206 `Content-Range` 校验、15 秒健康探针自愈回滚，以及 `installed-versions.json` 建槽版本对齐。
+- **软链进程归属与自动备份清理**：修复 `network-profile.sh`、`tailscale-mode.sh`、`standby-services.sh`、`panel-control-fast.h` 与 `upgrade-installed.sh` 对软链槽位下 `/proc/<pid>/exe` 的解析；USB 原地升级验证成功后自动同步平铺版本进槽并清理临时 `/data/u60-upgrade-backups`，仅保留 `/data/u60-install-backups/` 永久基线。
+
+## 历史记录：eSTKme 管理经验
 
 - 网页与小屏明确区分 SE 固件版本、卡片 COS 与读卡器固件；不凭 EID 前缀判断硬件代际，固件维护交由官方工具核对。
 - 迁移提示区分配置删除、通知处理与新设备安装；自动通知失败后引导单独处理通知，避免重复执行配置操作。

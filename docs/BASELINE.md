@@ -1,10 +1,12 @@
 # 当前产品基线
 
-产品：U60 Pro Companion。当前版本：`v0.2.2-companion`。目标设备：国行 B31（`BD_CNMU5250V1.0.0B31`）。
+产品：U60 Pro Companion。当前版本：`v0.2.6-companion`。目标设备：国行 B28 / B31（主实机验收机为 `BD_CNMU5250V1.0.0B31`）。
 
 ## 已交付能力
 
-- 原厂固件、热点、管理页、ADB 与增强小屏并存；小屏和网页使用一致的网络、代理、组网和 USB 术语。
+- 原厂固件、热点、管理页、ADB 与增强小屏并存；小屏和网页使用一致的网络、代理、组网、更新与 USB 术语。
+- 小屏性能与交互：DRM 影子帧缓冲、圆角抗锯齿查表、1531 素数字形缓存、内容区局部转场、批量 `panel-ubus` 快路径与 0-fork 快照缓存，常规状态采样响应处于百毫秒级；支持滑动翻页与左缘右滑返回。
+- 引擎级在线热更：`/data/u60-runtime` 四层正交不可变槽位（L1 规则 / L2 伴侣壳与网页 / L3 核心引擎 / L4 引导垫片）、Ed25519 离线公钥验签、Stable/Canary 双通道、`https://dl.medopl.com` 边缘 Pull-Through 加速（`ETag` 304 + `Range` 206）与 GitHub Release 自动回退、蜂窝智能省流门禁、15 秒健康探针自愈回滚与双代槽位自动 GC。
 - Clash/Mihomo：订阅、节点偏好、规则/全局/直连、实际接管诊断；关闭代理会保存开机意图。当前代理覆盖为 IPv4 TCP 与 DNS，普通 UDP 和 IPv6 全量代理不在合同内。
 - Tailscale：连接、设备访问、子网转发和出口相关控制按实际状态呈现；身份保留在设备本机。
 - Wi-Fi 接力：2.4GHz 与非 DFS 5GHz 上游入口、保存网络、优先级、失败重试、蜂窝回退策略和停止入口。当前实机完整业务证据以 2.4GHz 为主。
@@ -29,6 +31,7 @@
 
 - 安装：[INSTALL.md](INSTALL.md)
 - 使用：[USAGE.md](USAGE.md)
+- 在线热更与多版本槽位：[ONLINE-UPDATE.md](ONLINE-UPDATE.md)
 - 设备证据：[VALIDATION.md](VALIDATION.md)
 - Mac USB：[MACOS-RNDIS.md](MACOS-RNDIS.md)
 - 恢复：[RECOVERY.md](RECOVERY.md)
