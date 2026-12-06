@@ -536,6 +536,13 @@ def test_manifest_builder_and_offline_hot_update(tmp: pathlib.Path, go_bin: str)
         'manifest-canary.json',
         'u60-companion-slot-0.2.5-arm64.tar.gz',
     ], uploaded_names
+    uploaded_manifest = json.loads((gh_upload_dir / 'manifest-canary.json').read_text(encoding='utf-8'))
+    assert uploaded_manifest['payload']['companion']['fallback_urls'] == [
+        'https://github.com/gaofeng21cn/u60-pro-companion/releases/download/u60-channel-assets/u60-companion-slot-0.2.5-arm64.tar.gz'
+    ], uploaded_manifest['payload']['companion']
+    assert uploaded_manifest['payload']['engines']['lpac']['fallback_urls'] == [
+        'https://github.com/gaofeng21cn/u60-pro-companion/releases/download/u60-channel-assets/lpac-slot-c2fcf5e4-arm64.tar.gz'
+    ], uploaded_manifest['payload']['engines']['lpac']
 
 
 def main() -> None:
