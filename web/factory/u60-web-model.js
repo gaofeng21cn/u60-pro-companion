@@ -48,8 +48,11 @@
  }
  function confirmationInfo(item,args){
   item=item||{};args=args||{};var action=item.action||'',danger=item.danger===true||action==='esim.delete'||action==='system.power'||action==='sms.delete'||action==='clash.rule_edit'&&args.operation==='delete';
-  var connection=['network.profile','network.tailscale_mode','tailscale.connected','tailscale.exit','tailscale.accept_routes','tailscale.accept_dns','tailscale.allow_lan','wifi.power','wifi.ap','wifi.ssid','wifi.password','wifi.channel','usb.role','usb.macnet.mode','usb.power_role','power.standby','esim.enable','esim.disable'].indexOf(action)>=0||action.indexOf('wifi.relay.')===0&&action!=='wifi.relay.scan'&&action!=='wifi.relay.health';
-  return {kind:danger?'danger':connection?'connection':'default',consequence:item.consequence||(connection?'当前网络连接可能短暂中断，请等待服务恢复后刷新核对。':''),recovery:item.recovery||''};
+  var isUpdateApply=action==='update.apply'||action==='web.update.apply',isUpdateRollback=action==='update.rollback'||action==='web.update.rollback';
+  var connection=['network.profile','network.tailscale_mode','tailscale.connected','tailscale.exit','tailscale.accept_routes','tailscale.accept_dns','tailscale.allow_lan','wifi.power','wifi.ap','wifi.ssid','wifi.password','wifi.channel','usb.role','usb.macnet.mode','usb.power_role','power.standby','esim.enable','esim.disable'].indexOf(action)>=0||action.indexOf('wifi.relay.')===0&&action!=='wifi.relay.scan'&&action!=='wifi.relay.health'||(isUpdateApply||isUpdateRollback)&&args.target!=='rules';
+  var defaultConsequence=isUpdateApply?'将离线校验 Ed25519 签名与 SHA-256 摘要，原子切换软链槽位并执行 15 秒健康探针（异常自动回退上一槽）。':isUpdateRollback?'将原子切回上一代稳定槽并恢复对应服务，用户配置与连接身份保持不变。':connection?'当前网络连接可能短暂中断，请等待服务恢复后刷新核对。':'';
+  var defaultRecovery=isUpdateApply?'可在小屏「系统更新」或网页「工具」页一键回退至上一稳定槽。':'';
+  return {kind:danger?'danger':connection?'connection':'default',consequence:item.consequence||defaultConsequence,recovery:item.recovery||defaultRecovery};
  }
  function bytes(v,speed){if(typeof v!=='number'||!isFinite(v)||v<0)return '—';var units=speed?['B/s','KB/s','MB/s','GB/s']:['B','KB','MB','GB','TB'],i=0;while(v>=1024&&i<units.length-1){v/=1024;i++;}return v.toFixed(v>=100||i===0?0:1)+' '+units[i];}
  function selectableNodes(group){

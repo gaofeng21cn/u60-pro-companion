@@ -601,33 +601,43 @@ static int drm_init(struct qpic_ctx *d)
 			return -1;
 	return 0;
 }
-static struct drm_buf *draw_buf(struct qpic_ctx *d) { return &d->bufs[d->cur_buf]; }
-static void rotate180(struct drm_buf *b)
+static uint16_t shadow_px[W * H];
+static struct drm_buf shadow_buf = { .pitch = W * 2, .size = W * H * 2, .map = shadow_px };
+static struct drm_buf *draw_buf(struct qpic_ctx *d) { (void)d; return &shadow_buf; }
+static void rotate180_to_drm(struct drm_buf *dst, const uint16_t *src)
 {
 	int y, x;
-	for (y = 0; y < (H + 1) / 2; y++) {
-		uint16_t *a = (uint16_t *)((uint8_t *)b->map + y * b->pitch);
-		uint16_t *c = (uint16_t *)((uint8_t *)b->map + (H - 1 - y) * b->pitch);
-		if (y == H - 1 - y) {
-			for (x = 0; x < W / 2; x++) {
-				uint16_t t = a[x];
-				a[x] = a[W - 1 - x];
-				a[W - 1 - x] = t;
+	if (!ROTATE180) {
+		for (y = 0; y < H; y++)
+			memcpy((uint8_t *)dst->map + y * dst->pitch, src + y * W, W * 2);
+		return;
+	}
+	for (y = 0; y < H; y++) {
+		uint16_t *drow = (uint16_t *)((uint8_t *)dst->map + y * dst->pitch);
+		const uint16_t *srow = src + (H - 1 - y) * W;
+		if ((((uintptr_t)drow | (uintptr_t)srow) & 7u) == 0 && (W % 4) == 0) {
+			uint64_t *dw = (uint64_t *)drow;
+			for (x = 0; x < W; x += 4) {
+				uint64_t p0 = srow[W - 1 - x];
+				uint64_t p1 = srow[W - 2 - x];
+				uint64_t p2 = srow[W - 3 - x];
+				uint64_t p3 = srow[W - 4 - x];
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+				dw[x / 4] = (p0 << 48) | (p1 << 32) | (p2 << 16) | p3;
+#else
+				dw[x / 4] = p0 | (p1 << 16) | (p2 << 32) | (p3 << 48);
+#endif
 			}
-			break;
-		}
-		for (x = 0; x < W; x++) {
-			uint16_t t = a[x];
-			a[x] = c[W - 1 - x];
-			c[W - 1 - x] = t;
+		} else {
+			for (x = 0; x < W; x++)
+				drow[x] = srow[W - 1 - x];
 		}
 	}
 }
 static int drm_flip(struct qpic_ctx *d, long draw_ms)
 {
 	long rotate_started = now_ms();
-	if (ROTATE180)
-		rotate180(&d->bufs[d->cur_buf]);
+	rotate180_to_drm(&d->bufs[d->cur_buf], shadow_px);
 	long commit_started = now_ms();
 	int status = drm_atomic_commit(d, &d->bufs[d->cur_buf], 0);
 	long commit_done = now_ms();
@@ -757,10 +767,13 @@ static int font_load(void)
 	g_font_data = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
 	close(fd);
 	if (g_font_data == MAP_FAILED) { g_font_data = NULL; return -1; }
-	if (!stbtt_InitFont(&g_font, g_font_data, 0)) {
-		munmap(g_font_data, (size_t)st.st_size);
-		g_font_data = NULL;
-		return -1;
+	{
+		int font_off = stbtt_GetFontOffsetForIndex(g_font_data, 0);
+		if (font_off < 0 || !stbtt_InitFont(&g_font, g_font_data, font_off)) {
+			munmap(g_font_data, (size_t)st.st_size);
+			g_font_data = NULL;
+			return -1;
+		}
 	}
 	g_font_ok = 1;
 	return 0;
@@ -2208,6 +2221,7 @@ static int ui_main(void) {
  if(render(&drm,&app)<0){status=1;goto out;}
  logline("switch event=first-frame mono_ms=%ld startup_ms=%ld",now_ms(),now_ms()-startup);
  struct panel_touch_gate touch_gate={0};
+ time_t last_min=time(NULL)/60;int last_status_on=0;
  int need=0;while(!g_stop){
   int was_blanked=app.blanked;
   if(g_wake){g_wake=0;last_input=now_ms();if(app.blanked)screen_unblank(&app);else screen_blank(&app);panel_screen_lock_wake(&app.shell,was_blanked&&!app.blanked,sh_new_theme());need=1;}
@@ -2239,10 +2253,15 @@ static int ui_main(void) {
   else if(lcd_result<0){logline("stock LCD notification failed; retry latest state");snprintf(app.shell.status,sizeof(app.shell.status),"屏幕唤醒通知未确认，正在重试");app.shell.status_until=now_ms()+4000;need=1;}
   if(!touch.down&&!panel_motion.active&&worker_poll(&app))need=1;
   if(!snapshot_logged&&cJSON_GetArraySize(cJSON_GetObjectItem(app.shell.snapshot,"sections"))>0){snapshot_logged=1;logline("switch event=first-snapshot mono_ms=%ld startup_ms=%ld",now_ms(),now_ms()-startup);}
-  long t=now_ms();if(!app.blanked&&!touch.down&&!panel_motion.active&&t-last_sample>=1000){sample_local(&app);last_sample=t;need=1;}
+  long t=now_ms();if(!app.blanked&&!touch.down&&!panel_motion.active&&t-last_sample>=1000){
+   enum panel_battery_power prev_bp=app.battery_power;sample_local(&app);last_sample=t;
+   time_t cur_min=time(NULL)/60;int status_on=app.shell.status[0]&&t<app.shell.status_until;
+   int live_view=(sh_new_theme()&&app.shell.locked&&!app.shell.modal&&!app.shell.editor&&!app.shell.power_open)||(app.shell.tab==0&&!app.shell.subpage&&!app.shell.modal&&!app.shell.editor&&!app.shell.power_open);
+   if(live_view||app.battery_power!=prev_bp||cur_min!=last_min||status_on!=last_status_on)need=1;
+  }
   if(t-last_hb>=5000){hb();last_hb=t;}
   if(!app.blanked&&!app.shell.power_open&&app.blank_sec>0&&t-last_input>=app.blank_sec*1000L){logline("automatic screen blank after %d seconds",app.blank_sec);screen_blank(&app);need=1;}
-  if(need&&!app.blanked){render(&drm,&app);need=0;}
+  if(need&&!app.blanked){render(&drm,&app);last_min=time(NULL)/60;last_status_on=app.shell.status[0]&&now_ms()<app.shell.status_until;need=0;}
   else if(panel_motion.active&&!app.blanked&&now_ms()>=panel_motion.next)render_motion(&drm);
  }
 out:

@@ -1,0 +1,302 @@
+{
+  "title": "U60 Pro Companion Signed Channel Manifest v1",
+  "schema_id": "u60_signed_channel_manifest.v1",
+  "type": "object",
+  "required": [
+    "schema",
+    "key_id",
+    "algorithm",
+    "payload_sha256",
+    "signature",
+    "payload"
+  ],
+  "properties": {
+    "schema": {
+      "const": "u60_signed_channel_manifest.v1"
+    },
+    "key_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,63}$"
+    },
+    "algorithm": {
+      "const": "ed25519"
+    },
+    "payload_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 86,
+      "maxLength": 92
+    },
+    "payload": {
+      "$ref": "#/$defs/manifestPayload"
+    }
+  },
+  "$defs": {
+    "sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "httpsUrl": {
+      "type": "string",
+      "pattern": "^https://[^\\s]+$",
+      "maxLength": 1024
+    },
+    "mirrorPath": {
+      "type": "string",
+      "pattern": "^/u60/[a-zA-Z0-9._/-]+$",
+      "maxLength": 512
+    },
+    "firmwareTarget": {
+      "type": "object",
+      "required": ["firmware_version", "kernel"],
+      "properties": {
+        "firmware_version": {
+          "type": "string",
+          "enum": [
+            "BD_FLYMODEMMU5250V1.0.0B28",
+            "BD_CNMU5250V1.0.0B31"
+          ]
+        },
+        "kernel": {
+          "type": "string",
+          "enum": ["5.15.185-perf", "5.15.194-perf"]
+        }
+      }
+    },
+    "companionSpec": {
+      "type": "object",
+      "required": [
+        "version",
+        "release_tag",
+        "min_boot_abi",
+        "archive_path",
+        "size_bytes",
+        "sha256"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[a-z0-9.-]+)?$"
+        },
+        "release_tag": {
+          "type": "string",
+          "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+-[a-z0-9-]+$"
+        },
+        "min_boot_abi": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "archive_path": {
+          "$ref": "#/$defs/mirrorPath"
+        },
+        "fallback_urls": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/httpsUrl"
+          }
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 104857600
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256Hex"
+        },
+        "source_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "source_tree": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "public_archive_sha256": {
+          "$ref": "#/$defs/sha256Hex"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 512
+        }
+      }
+    },
+    "engineSpec": {
+      "type": "object",
+      "required": [
+        "version",
+        "format",
+        "binaries",
+        "archive_path",
+        "size_bytes",
+        "sha256"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9a-zA-Z._+-]{1,48}$"
+        },
+        "format": {
+          "type": "string",
+          "enum": ["gzip", "tar.gz", "tailscale-tgz", "raw"]
+        },
+        "binaries": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,32}$"
+          }
+        },
+        "archive_path": {
+          "$ref": "#/$defs/mirrorPath"
+        },
+        "fallback_urls": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/httpsUrl"
+          }
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 209715200
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256Hex"
+        }
+      }
+    },
+    "ruleItemSpec": {
+      "type": "object",
+      "required": [
+        "file_name",
+        "provider_name",
+        "archive_path",
+        "size_bytes",
+        "sha256"
+      ],
+      "properties": {
+        "file_name": {
+          "type": "string",
+          "pattern": "^[a-z0-9._-]{1,64}\\.mrs$"
+        },
+        "provider_name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9._-]{1,64}$"
+        },
+        "archive_path": {
+          "$ref": "#/$defs/mirrorPath"
+        },
+        "fallback_urls": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/httpsUrl"
+          }
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 52428800
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256Hex"
+        }
+      }
+    },
+    "manifestPayload": {
+      "type": "object",
+      "required": [
+        "schema",
+        "channel",
+        "snapshot_id",
+        "published_at",
+        "min_boot_abi",
+        "supported_firmwares",
+        "boot_shim",
+        "companion",
+        "engines",
+        "rules"
+      ],
+      "properties": {
+        "schema": {
+          "const": "u60_channel_manifest.v1"
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["stable", "canary"]
+        },
+        "snapshot_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{6,96}$"
+        },
+        "published_at": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "promoted_from": {
+          "type": "string",
+          "maxLength": 96
+        },
+        "min_boot_abi": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "supported_firmwares": {
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "B28": { "$ref": "#/$defs/firmwareTarget" },
+            "B31": { "$ref": "#/$defs/firmwareTarget" }
+          }
+        },
+        "boot_shim": {
+          "type": "object",
+          "required": ["abi", "boot_fingerprint"],
+          "properties": {
+            "abi": { "type": "integer", "minimum": 1 },
+            "boot_fingerprint": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        },
+        "companion": {
+          "$ref": "#/$defs/companionSpec"
+        },
+        "engines": {
+          "type": "object",
+          "properties": {
+            "mihomo": { "$ref": "#/$defs/engineSpec" },
+            "tailscale": { "$ref": "#/$defs/engineSpec" },
+            "lpac": { "$ref": "#/$defs/engineSpec" }
+          }
+        },
+        "rules": {
+          "type": "object",
+          "required": ["bundle_version", "items"],
+          "properties": {
+            "bundle_version": {
+              "type": "string",
+              "pattern": "^[0-9a-zA-Z._+-]{1,48}$"
+            },
+            "items": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 16,
+              "additionalProperties": {
+                "$ref": "#/$defs/ruleItemSpec"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

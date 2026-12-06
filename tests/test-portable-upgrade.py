@@ -370,17 +370,35 @@ else:
         self.assertEqual((self.target / 'data/u60-user-notes.txt').read_text(), 'keep me\n')
         self.assertEqual((self.target / 'data/u60-panel/portable-release').read_text(),
                          'u60-pro-B31-20260924-120000\n')
+        # Successful upgrades remove transient backup copies to keep /data free,
+        # while the permanent first-install recovery baseline allows subsequent upgrades.
         backup = self.target / 'data/u60-upgrade-backups/u60-pro-B31-20260924-120000'
-        self.assertEqual((backup / 'status').read_text(), 'upgraded\n')
-        # The old bytes stay available for a manual rollback.
-        self.assertEqual((backup / 'data/u60-panel/u60-panel').read_text(),
-                         self.programs['data/u60-panel/u60-panel'])
-        manifest = (backup / 'BACKUP-SHA256SUMS').read_text()
+        self.assertFalse(backup.exists())
+        self.assertFalse((self.target / 'data/u60-upgrade-backups').exists())
         for name in ['usb-ncm-composition.sh', 'usb-ncm-trial.sh', 'usb-macnet-owner.sh', 'usb-macnet-hook.sh', 'u60-esim', 'lpac', 'esim-control.sh']:
             self.assertTrue((self.target / 'data/u60-panel' / name).is_file())
-            self.assertIn('  data-missing/u60-panel/' + name + '\n', manifest)
-        self.assertIn('  init-missing/u60-ncm-trial\n', manifest)
         self.assertFalse(list((self.target / 'etc/rc.d').glob('*ncm*')))
+        self.put(self.pkg / 'RELEASE-ID', 'u60-pro-B31-20260925-120000\n')
+        self.hash_package()
+        next_check = self.run_upgrade('--check')
+        self.assertEqual(next_check.returncode, 0, next_check.stdout + next_check.stderr)
+
+    def test_different_running_symlinked_core_refused_before_backup(self):
+        core = self.target / 'data/u60-clash/mihomo'
+        slot = self.target / 'data/u60-runtime/engines/mihomo/versions/1.19.31/bin/mihomo'
+        slot.parent.mkdir(parents=True, exist_ok=True)
+        slot.write_bytes(core.read_bytes())
+        core.unlink()
+        core.symlink_to(slot)
+        proc = self.target / 'proc/54322'
+        proc.mkdir(parents=True)
+        (proc / 'exe').symlink_to(os.path.realpath(slot))
+        self.put(self.pkg / 'payload/data/u60-clash/mihomo', 'different core bytes')
+        self.hash_package()
+        result = self.run_upgrade('--check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('different network core', result.stderr)
+        self.assertFalse((self.target / 'data/u60-upgrade-backups').exists())
 
     def test_different_running_core_refused_before_backup(self):
         core=self.target/'data/u60-clash/mihomo'

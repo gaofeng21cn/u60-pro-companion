@@ -27,10 +27,18 @@ owned() {
  which=$1;target=$2
  case "$target" in ''|*[!0-9]*|0|1) return 1;; esac
  if [ "$which" = clash ];then
-  [ "$(readlink "$PROC/$target/exe" 2>/dev/null)" = "$BASE/data/u60-clash/mihomo" ] || return 1
+  clash_bin="$BASE/data/u60-clash/mihomo"
+  clash_real=$(readlink -f "$clash_bin" 2>/dev/null || true)
+  [ -n "$clash_real" ] || clash_real="$clash_bin"
+  exe_link=$(readlink "$PROC/$target/exe" 2>/dev/null)
+  [ "$exe_link" = "$clash_bin" ] || [ "$exe_link" = "$clash_real" ] || return 1
   tr '\000' '\n' < "$PROC/$target/cmdline" | grep -Fx -- "$BASE/data/u60-clash/config.yaml" >/dev/null 2>&1
  else
-  [ "$(readlink "$PROC/$target/exe" 2>/dev/null)" = "$BASE/data/tailscale/bin/tailscaled" ] || return 1
+  ts_bin="$BASE/data/tailscale/bin/tailscaled"
+  ts_real=$(readlink -f "$ts_bin" 2>/dev/null || true)
+  [ -n "$ts_real" ] || ts_real="$ts_bin"
+  exe_link=$(readlink "$PROC/$target/exe" 2>/dev/null)
+  [ "$exe_link" = "$ts_bin" ] || [ "$exe_link" = "$ts_real" ] || return 1
   tr '\000' '\n' < "$PROC/$target/cmdline" | grep -Fx -- "--state=$BASE/data/tailscale/tailscaled.state" >/dev/null 2>&1 &&
   tr '\000' '\n' < "$PROC/$target/cmdline" | grep -Fx -- "--socket=$BASE/tmp/tailscale/tailscaled.sock" >/dev/null 2>&1
  fi

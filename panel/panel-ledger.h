@@ -64,11 +64,19 @@ static int ledger_boot_id(char out[65]){
 static void ledger_wipe(void *ptr,size_t len){volatile unsigned char *p=(volatile unsigned char*)ptr;while(len--)*p++=0;}
 #ifndef LEDGER_HASH
 static int ledger_hash_id(const char *id,char out[65]){
- /* ICCID travels over stdin only, never argv, JSON state, logs or a temp file. */
- char input[100],result[160]={0};snprintf(input,sizeof(input),"u60-panel-usage-v1:%s",id);char *av[]={"sha256sum",NULL};
+ /* ICCID stays in memory (or stdin fallback), never argv, JSON state, logs or a temp file. */
+ char input[100];int n=snprintf(input,sizeof(input),"u60-panel-usage-v1:%s",id);
+ if(n<=0||n>=(int)sizeof(input)){ledger_wipe(input,sizeof(input));return 0;}
+#ifdef PANEL_SHA256_H
+ panel_sha256_mem(input,(size_t)n,out);
+ ledger_wipe(input,sizeof(input));
+ return 1;
+#else
+ char result[160]={0};char *av[]={"sha256sum",NULL};
  int ok=LEDGER_RUN("/usr/bin/sha256sum",av,input,result,sizeof(result));if(!ok)ok=LEDGER_RUN("/bin/sha256sum",av,input,result,sizeof(result));ledger_wipe(input,sizeof(input));
  if(ok&&strlen(result)<64)ok=0;if(ok){for(int i=0;i<64;i++)if(!((result[i]>='0'&&result[i]<='9')||(result[i]>='a'&&result[i]<='f')))ok=0;}
  if(ok){memcpy(out,result,64);out[64]=0;}ledger_wipe(result,sizeof(result));return ok;
+#endif
 }
 #define LEDGER_HASH ledger_hash_id
 #endif

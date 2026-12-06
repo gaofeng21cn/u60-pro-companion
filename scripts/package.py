@@ -12,7 +12,7 @@ out=R/'dist'/('u60-pro-enhanced-'+VERSION)
 if out.exists():raise SystemExit('Release directory exists; inspect it before rebuilding')
 out.mkdir(parents=True)
 for n in ['prepare.py']:shutil.copyfile(R/'scripts'/n,out/n)
-for n in ['dependencies.json','factory-web.sha256','factory-web-B31.sha256','FACTORY-SHA256SUMS','FACTORY-SHA256SUMS-B31']:shutil.copyfile(R/'packaging'/n,out/n)
+for n in ['dependencies.json','factory-web.sha256','factory-web-B31.sha256','FACTORY-SHA256SUMS','FACTORY-SHA256SUMS-B31','update-trust-roots.json','channel-manifest.schema.json']:shutil.copyfile(R/'packaging'/n,out/n)
 shutil.copyfile(R/'README.md',out/'README.md')
 shutil.copytree(R/'docs',out/'docs');shutil.copytree(R/'licenses',out/'licenses')
 release_assets=out/'release-assets'
@@ -43,7 +43,26 @@ for f in sorted((R/'panel').glob('*.sh')):
 for n in ['u60-panel','panel-control','panel-ubus','panel-wifi-crypto','panel-relay','panel-standby','panel-web','panel-web-control','u60-esim']:
  shutil.copyfile(R/'build'/n,panel/n);(panel/n).chmod(0o700)
 lpac=panel/'lpac';shutil.copyfile(R/'build/lpac/lpac',lpac);lpac.chmod(0o700)
-for n,text in {'network-profile':'direct','tailscale-lan':'0','tailscale-mode':'tun','standby-mode':'normal','usb-role':'LAN'}.items():(panel/n).write_text(text+'\n')
+for n,text in {'network-profile':'direct','tailscale-lan':'0','tailscale-mode':'tun','standby-mode':'normal','usb-role':'LAN','boot-abi':'1'}.items():(panel/n).write_text(text+'\n')
+deps=json.loads((R/'packaging/dependencies.json').read_text())
+mh_ver=(re.search(r'/(v[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9._-]*)/',deps['mihomo']['url']).group(1)).lstrip('v')
+ts_ver=re.search(r'tailscale_([0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9._-]*)_arm64',deps['tailscale']['url']).group(1)
+rule_ver=re.search(r'/([0-9a-f]{40})/',deps['cn-domain']['url']).group(1)[:12]
+rule_digest_src=''.join(f"{k}:{deps[k]['sha256']}\n" for k in ('cn-domain','cn-ip','foreign-domain'))
+installed_meta={
+ 'companion':re.sub(r'^v|-companion$','',VERSION),
+ 'release_tag':VERSION,
+ 'mihomo':mh_ver,
+ 'mihomo_sha256':deps['mihomo']['sha256'],
+ 'tailscale':ts_ver,
+ 'tailscale_sha256':deps['tailscale']['sha256'],
+ 'lpac':'c2fcf5e4',
+ 'lpac_bin_sha256':hashlib.sha256(lpac.read_bytes()).hexdigest(),
+ 'rules':rule_ver,
+ 'rules_sha256':hashlib.sha256(rule_digest_src.encode()).hexdigest(),
+}
+(panel/'installed-versions.json').write_text(json.dumps(installed_meta,indent=2)+'\n')
+(panel/'installed-versions.json').chmod(0o600)
 for d in ['u60-clash/rules','tailscale/bin','u60-web/public']:(data/d).mkdir(parents=True)
 clash=data/'u60-clash';shutil.copytree(R/'ui',clash/'ui')
 shutil.copyfile(R/'scripts/portable/config.example.yaml',clash/'config.example.yaml')
@@ -52,6 +71,8 @@ for n,target,command in [('start.sh',clash,'network-profile.sh clash-start'),('t
 for n in ['setup-clash.sh','setup-tailscale.sh']:
  shutil.copyfile(R/'scripts/portable'/n,panel/n);(panel/n).chmod(0o700)
 web=data/'u60-web';shutil.copyfile(R/'web/factory/mount.sh',web/'mount.sh');(web/'mount.sh').chmod(0o700)
+for n in ['update-trust-roots.json','factory-web.sha256','factory-web-B31.sha256']:
+ shutil.copyfile(R/'packaging'/n,web/n);(web/n).chmod(0o600)
 for local,remote in [('u60-web-advanced.js','js/u60-web-advanced.js'),('u60-web-esim.js','js/u60-web-esim.js'),('u60-enhanced.js','js/auth/u60-enhanced.js'),('u60-web-model.js','js/u60-web-model.js'),('u60-enhanced.html','tmpl/auth/u60-enhanced.html')]:
  dest=web/'public'/remote;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(R/'web/factory'/local,dest)
 for n in ['jsQR.js','jsQR-LICENSE.txt']:shutil.copyfile(R/'web/vendor'/n,web/'public/js'/n)

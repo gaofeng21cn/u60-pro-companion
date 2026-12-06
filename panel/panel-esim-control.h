@@ -4,6 +4,36 @@
  * and submits allowlisted commands through stdin, using the stock login. */
 static cJSON *esim_status_read(void) {
  if(fixture){cJSON*v=jget(fixture,"esim.status");return v?cJSON_Duplicate(v,1):cJSON_Parse("{\"installed\":false}");}
+ struct stat st_dir;
+ if(access("/data/u60-panel/u60-esim",X_OK)==0&&lstat("/tmp/u60-esim",&st_dir)==0&&S_ISDIR(st_dir.st_mode)&&st_dir.st_uid==0){
+  int fd=open("/tmp/u60-esim/state.json",O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+  if(fd>=0){
+   struct stat st_file;
+   if(fstat(fd,&st_file)==0&&S_ISREG(st_file.st_mode)&&st_file.st_size>2&&st_file.st_size<262144){
+    char *buf=malloc((size_t)st_file.st_size+1);
+    if(buf){
+     ssize_t n=read(fd,buf,(size_t)st_file.st_size);
+     if(n==st_file.st_size){
+      buf[n]=0;
+      cJSON *cached=cJSON_Parse(buf);
+      free(buf);close(fd);
+      if(cJSON_IsObject(cached)){
+       cJSON *job=jget(cached,"job");
+       if(cJSON_IsObject(job)&&!strcmp(jstr(job,"state"),"running")){
+        int lfd=open("/tmp/u60-esim/job.lock",O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
+        if(lfd>=0){
+         if(flock(lfd,LOCK_EX|LOCK_NB)==0){flock(lfd,LOCK_UN);cJSON_ReplaceItemInObjectCaseSensitive(job,"state",cJSON_CreateString("interrupted"));}
+         close(lfd);
+        }
+       }
+       return cached;
+      }
+      cJSON_Delete(cached);
+     }else{free(buf);close(fd);}
+    }else close(fd);
+   }else close(fd);
+  }
+ }
  char out[262144];char *av[]={"esim-control.sh","status",NULL};
  int ok=run_cmd("/data/u60-panel/esim-control.sh",av,NULL,out,sizeof(out));
  cJSON*r=ok?cJSON_Parse(out):NULL;

@@ -7,9 +7,11 @@ WEB={'index.html':('<ul class="main-navigation-list">','<ul class="main-navigati
  'js/main.js':('require.config({paths:','require.config({urlArgs:"u60=20261012-esim-3",paths:'),
  'js/config/ufi/U60Pro/menu.js':('return[','return[{hash:"#u60_enhanced",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_network",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_clash",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_tailscale",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_device",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_more",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_esim",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},')}
 def sha(data):return hashlib.sha256(data).hexdigest()
-def patch_web(name,data,expected):
+def patch_web(name,data,expected,cache_tag='20261012-esim-3'):
  if sha(data)!=expected:raise ValueError('Factory web fingerprint mismatch: '+name)
+ clean_tag=re.sub(r'[^A-Za-z0-9._-]','-',cache_tag or '20261012-esim-3')
  text=data.decode('utf-8');old,new=WEB[name]
+ if name=='js/main.js':new=f'require.config({{urlArgs:"u60={clean_tag}",paths:'
  if text.count(old)!=1:raise ValueError('Unexpected factory web layout')
  if name=='index.html':
   # Preserve every stock menu, append our entry after nested submenus.
@@ -21,7 +23,7 @@ def patch_web(name,data,expected):
   menu='<li class="navigation-drawer -u60-enhanced"><div class="label"><a href="#" class="parent-link">增强功能</a></div><ul class="sub-navigation sub-hide"><li class="nav"><a href="#u60_enhanced" class="children-link">总览</a></li><li class="nav"><a href="#u60_enhanced_network" class="children-link">网络</a></li><li class="nav"><a href="#u60_enhanced_clash" class="children-link">代理</a></li><li class="nav"><a href="#u60_enhanced_tailscale" class="children-link">组网</a></li><li class="nav"><a href="#u60_enhanced_device" class="children-link">电源</a></li><li class="nav"><a href="#u60_enhanced_more" class="children-link">工具</a></li><li class="nav"><a href="#u60_enhanced_esim" class="children-link">eSIM</a></li></ul></li>'
   text=text[:end]+menu+text[end:]
   if text.count('data-main="js/main"')!=1:raise ValueError('Unexpected main script')
-  text=text.replace('data-main="js/main"','data-main="js/main.js?u60=20261012-esim-3"')
+  text=text.replace('data-main="js/main"',f'data-main="js/main.js?u60={clean_tag}"')
   if text.count('</head>')==1:
    icon_css='''<style id="u60-enhanced-navigation-style">\n.navigation-drawer.-u60-enhanced > .label::before{background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%236e7882%27 stroke-width=%271.6%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect x=%273%27 y=%274%27 width=%2718%27 height=%2716%27 rx=%272%27/%3E%3Cpath d=%27M3 9h18M8 4v5M16 4v5M7 13h3M14 13h3M7 17h3M14 17h3%27/%3E%3C/svg%3E")}\n.navigation-drawer.-u60-enhanced.imgTransform > .label::before{opacity:1;filter:invert(45%) sepia(48%) saturate(7045%) hue-rotate(197deg) brightness(104%) contrast(94%)}\n</style>\n'''
    text=text.replace('</head>',icon_css+'</head>',1)
@@ -79,16 +81,19 @@ def main():
   write(output,'RELEASE-ID',('u60-pro-'+variant+'-'+release_time+'\n').encode())
   write(output,'TARGET-IDENTITY-SHA256',(sha(b'u60-imei-v1:'+imei)+'\n').encode())
   write(data_root/'u60-web','factory.sha256',web_manifest.read_bytes())
+  for extra in ('update-trust-roots.json','factory-web.sha256','factory-web-B31.sha256'):
+   if (ROOT/extra).is_file():write(data_root/'u60-web',extra,(ROOT/extra).read_bytes())
   if variant=='B31':write(data_root/'u60-panel','compat-mode',b'b31-ui-first\n')
   for n,data in stock.items():write(data_root/'u60-web/public',n,data,public=True)
   for name,spec in json.loads((ROOT/'dependencies.json').read_text()).items():
    print('Downloading and verifying '+name,flush=True);data=download(spec)
    if spec['format']=='tailscale-tar':
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as archive:
+     members=archive.getmembers()
      for binary in ('tailscale','tailscaled'):
-      member=archive.getmember('tailscale_1.102.4_arm64/'+binary)
-      if not member.isfile() or member.size>150_000_000:raise ValueError('Unexpected dependency member')
-      write(data_root,'tailscale/bin/'+binary,archive.extractfile(member).read(),True)
+      matched=[m for m in members if re.fullmatch(r'tailscale_[0-9A-Za-z._-]+_arm64/'+re.escape(binary),m.name)]
+      if len(matched)!=1 or not matched[0].isfile() or matched[0].size>150_000_000:raise ValueError('Unexpected dependency member')
+      write(data_root,'tailscale/bin/'+binary,archive.extractfile(matched[0]).read(),True)
    else:
     if spec['format']=='gzip':data=gzip.decompress(data)
     write(data_root,spec['target'],data,spec['format']=='gzip')

@@ -26,7 +26,13 @@ static int radio_capability(const char *name){
  cJSON *j=cJSON_ParseWithOpts(buf,NULL,1);int ok=cJSON_IsObject(j)&&cJSON_IsNumber(jget(j,"version"))&&jget(j,"version")->valuedouble==1&&cJSON_IsTrue(jget(j,"verified"))&&!strcmp(jstr(j,"capability"),name);
  const char *paths[]={"/etc/openwrt_release",sms?"/usr/bin/zte_topsw_wms":"/usr/bin/zte_topsw_nwinfo",sms?"/usr/lib/libzte_wms.so":"/usr/lib/libzte_nwinfo.so"};
  const char *keys[]={"firmware_sha256","daemon_sha256","library_sha256"};
- for(int k=0;k<3&&ok;k++){const char *want=jstr(j,keys[k]);if(!radio_sha_valid(want)){ok=0;break;}char out[256];char *av[]={"sha256sum",(char*)paths[k],NULL};const char *sha=access("/usr/bin/sha256sum",X_OK)==0?"/usr/bin/sha256sum":"/bin/sha256sum";ok=RADIO_RUN(sha,av,NULL,out,sizeof(out))&&!strncmp(out,want,64)&&(out[64]==' '||out[64]=='\t');}
+ for(int k=0;k<3&&ok;k++){const char *want=jstr(j,keys[k]);if(!radio_sha_valid(want)){ok=0;break;}
+#ifdef RADIO_HASH_FILE
+  char digest[65];ok=RADIO_HASH_FILE(paths[k],digest)&&!strcmp(digest,want);
+#else
+  char out[256];char *av[]={"sha256sum",(char*)paths[k],NULL};const char *sha=access("/usr/bin/sha256sum",X_OK)==0?"/usr/bin/sha256sum":"/bin/sha256sum";ok=RADIO_RUN(sha,av,NULL,out,sizeof(out))&&!strncmp(out,want,64)&&(out[64]==' '||out[64]=='\t');
+#endif
+ }
  cJSON_Delete(j);return ok;
 }
 #ifndef RADIO_CAP

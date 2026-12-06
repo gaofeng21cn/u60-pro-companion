@@ -35,13 +35,22 @@ RECOVERY_FOUND=0
 if [ -d "/data/u60-install-backups/$INSTALLED" ]; then
  RECOVERY_FOUND=1
 else
- for candidate in /data/u60-upgrade-backups/*; do
+ for candidate in /data/u60-install-backups/*; do
   [ -d "$candidate" ] || continue
-  [ "$(cat "$candidate/to-release" 2>/dev/null || true)" = "$INSTALLED" ] || continue
-  [ -s "$candidate/BACKUP-SHA256SUMS" ] || continue
+  [ -s "$candidate/rc.local" ] || continue
+  if grep -q 'portable-boot.sh' "$candidate/rc.local"; then continue; fi
   RECOVERY_FOUND=1
   break
  done
+ if [ "$RECOVERY_FOUND" = 0 ]; then
+  for candidate in /data/u60-upgrade-backups/*; do
+   [ -d "$candidate" ] || continue
+   [ "$(cat "$candidate/to-release" 2>/dev/null || true)" = "$INSTALLED" ] || continue
+   [ -s "$candidate/BACKUP-SHA256SUMS" ] || continue
+   RECOVERY_FOUND=1
+   break
+  done
+ fi
 fi
 [ "$RECOVERY_FOUND" = 1 ] || fail 'Missing a verified recovery backup; use the documented recovery path instead'
 
@@ -87,7 +96,7 @@ NCM_SOURCE="payload/data/u60-panel/usb-ncm-composition.sh"
 PLAN=$(cd payload/data && find . -type f | sed 's|^\./||' | sort | while IFS= read -r rel; do
  is_state "$rel" && continue
  if [ ! -e "/data/$rel" ]; then
-  [ "$rel" = u60-panel/u60-esim ] || [ "$rel" = u60-panel/lpac ] || [ "$rel" = u60-panel/esim-control.sh ] || [ "$rel" = u60-panel/network-control.sh ] || [ "$rel" = u60-web/public/js/u60-web-esim.js ] || [ "$rel" = u60-web/public/js/jsQR.js ] || [ "$rel" = u60-web/public/js/jsQR-LICENSE.txt ] || [ "$rel" = u60-panel/usb-ncm-composition.sh ] || [ "$rel" = u60-panel/usb-ncm-trial.sh ] || [ "$rel" = u60-panel/usb-ecm-trial.sh ] || [ "$rel" = u60-panel/usb-macnet-owner.sh ] || [ "$rel" = u60-panel/usb-macnet-hook.sh ] || [ "$rel" = u60-panel/auth-bypass.sh ] || fail "Unexpected new file in package: $rel"
+  [ "$rel" = u60-panel/u60-esim ] || [ "$rel" = u60-panel/lpac ] || [ "$rel" = u60-panel/esim-control.sh ] || [ "$rel" = u60-panel/network-control.sh ] || [ "$rel" = u60-web/public/js/u60-web-esim.js ] || [ "$rel" = u60-web/public/js/jsQR.js ] || [ "$rel" = u60-web/public/js/jsQR-LICENSE.txt ] || [ "$rel" = u60-panel/usb-ncm-composition.sh ] || [ "$rel" = u60-panel/usb-ncm-trial.sh ] || [ "$rel" = u60-panel/usb-ecm-trial.sh ] || [ "$rel" = u60-panel/usb-macnet-owner.sh ] || [ "$rel" = u60-panel/usb-macnet-hook.sh ] || [ "$rel" = u60-panel/auth-bypass.sh ] || [ "$rel" = u60-panel/runtime-slots.sh ] || [ "$rel" = u60-panel/boot-abi ] || [ "$rel" = u60-panel/installed-versions.json ] || [ "$rel" = u60-web/update-trust-roots.json ] || [ "$rel" = u60-web/factory-web.sha256 ] || [ "$rel" = u60-web/factory-web-B31.sha256 ] || fail "Unexpected new file in package: $rel"
  fi
  printf '%s\n' "$rel"
 done)
@@ -121,9 +130,11 @@ case "$AVAIL" in ''|*[!0-9]*) fail 'Cannot read available data space';; esac
 # needs its own controlled stop/start; refuse it before creating a backup.
 for core in u60-clash/mihomo tailscale/bin/tailscaled;do
  if [ "$(sha256sum "/data/$core" | cut -d ' ' -f 1)" != "$(sha256sum "payload/data/$core" | cut -d ' ' -f 1)" ];then
+  core_real=$(readlink -f "/data/$core" 2>/dev/null || true)
+  [ -n "$core_real" ] || core_real="/data/$core"
   for exe in /proc/[0-9]*/exe;do
    link=$(readlink "$exe" 2>/dev/null || true)
-   case "$link" in "/data/$core"|"/data/$core (deleted)") fail 'A different network core is running; stop it through its UI before upgrading';; esac
+   case "$link" in "/data/$core"|"/data/$core (deleted)"|"$core_real"|"$core_real (deleted)") fail 'A different network core is running; stop it through its UI before upgrading';; esac
   done
  fi
 done
@@ -204,7 +215,7 @@ mkdir -p "$BACKUP/data" "$BACKUP/init"
 : > "$BACKUP/BACKUP-SHA256SUMS"
 backup_one() {
  mkdir -p "$(dirname "$BACKUP/$1")"
- cp -p "$2" "$BACKUP/$1"
+ cp -Lp "$2" "$BACKUP/$1"
  printf '%s  %s\n' "$(sha256sum "$BACKUP/$1" | cut -d ' ' -f 1)" "$1" >> "$BACKUP/BACKUP-SHA256SUMS"
 }
 backup_missing() {
@@ -322,9 +333,14 @@ tail -25 "$LOG" | grep -q 'first-snapshot' || fail 'Screen did not report a new 
 [ "$(sha256sum /data/u60-clash/config.yaml 2>/dev/null | cut -d ' ' -f 1 || echo none)" = "$CONFIG_SHA" ] || fail 'Proxy configuration changed during the upgrade'
 printf '%s\n' '{"action":"state","args":{}}' | /data/u60-panel/panel-control >/dev/null 2>&1 || fail 'Control program did not answer after the upgrade'
 
-printf 'upgraded\n' > "$BACKUP/status"
+if [ -x /data/u60-panel/runtime-slots.sh ]; then
+ /data/u60-panel/runtime-slots.sh sync-flat >/dev/null 2>&1 || true
+ /data/u60-panel/runtime-slots.sh gc >/dev/null 2>&1 || true
+fi
+rm -rf "$BACKUP" /data/u60-upgrade-backups/*
+rmdir "$(dirname "$BACKUP")" 2>/dev/null || true
 rm -rf "$STAGE"
 trap - EXIT INT TERM HUP
 echo "Upgraded $INSTALLED -> $ID"
-echo "Program backup (kept for rollback): $BACKUP"
+echo 'Temporary upgrade backup cleaned; permanent recovery baseline kept in /data/u60-install-backups.'
 echo 'User configuration, subscriptions, node preferences and identities were preserved.'

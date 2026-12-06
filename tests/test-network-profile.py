@@ -407,6 +407,19 @@ class NetworkProfileTests(unittest.TestCase):
         core.write_text('different replacement')
         self.assertNotEqual(self.h.run('clash').returncode,0)
 
+    def test_symlinked_slot_core_owned(self):
+        core = self.h.root / 'clash/mihomo'
+        slot = self.h.root / 'slot/mihomo'
+        slot.parent.mkdir(parents=True, exist_ok=True)
+        slot.write_text('slot binary')
+        slot.chmod(0o700)
+        core.unlink()
+        core.symlink_to(slot)
+        exe = self.h.root / 'proc' / str(os.getpid()) / 'exe'
+        exe.unlink()
+        exe.symlink_to(os.path.realpath(slot))
+        self.assertEqual(self.h.run('clash').returncode, 0)
+
     def test_guard_removed_only_after_successful_clash_graph(self):
         (self.h.state / "network-profile").write_text("error\n")
         r = self.h.run("clash")

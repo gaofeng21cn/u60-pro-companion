@@ -60,4 +60,12 @@ class Standby(unittest.TestCase):
  def test_corrupt_journal_is_not_sourced_or_executed(self):
   (self.r/'tmp/u60-standby/active').touch();(self.r/'tmp/u60-standby/resume').write_text('$(touch /tmp/not-allowed) 1 clash\n')
   self.assertNotEqual(self.run_action('resume').returncode,0);self.assertEqual(self.events(),[])
+ def test_pause_recognizes_symlinked_slot_binaries(self):
+  c_slot=self.r/'data/u60-runtime/engines/mihomo/versions/1.19.31/bin/mihomo';c_slot.parent.mkdir(parents=True,exist_ok=True);c_slot.write_text('m');c_slot.chmod(0o700)
+  t_slot=self.r/'data/u60-runtime/engines/tailscale/versions/1.102.4/bin/tailscaled';t_slot.parent.mkdir(parents=True,exist_ok=True);t_slot.write_text('t');t_slot.chmod(0o700)
+  (self.r/'data/u60-clash/mihomo').symlink_to(c_slot);(self.r/'data/tailscale/bin/tailscaled').symlink_to(t_slot)
+  self.owner(811,'clash');p1=self.r/'proc/811/exe';p1.unlink();p1.symlink_to(os.path.realpath(c_slot))
+  self.owner(812,'tailscale');p2=self.r/'proc/812/exe';p2.unlink();p2.symlink_to(os.path.realpath(t_slot))
+  self.assertEqual(self.run_action('pause').returncode,0)
+  self.assertEqual(self.events(),['term 811','term 812'])
 if __name__=='__main__':unittest.main()

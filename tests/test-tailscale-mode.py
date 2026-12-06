@@ -163,5 +163,11 @@ class ModeTests(unittest.TestCase):
   self.state.unlink();self.write_config();p=subprocess.run(['sh',str(SCRIPT),'tun'],env=dict(os.environ,U60_TS_TEST_ROOT=str(self.root)),capture_output=True,text=True,timeout=25);r=json.loads(p.stdout);self.assertFalse(r['ok']);self.assertFalse(self.state.exists());self.assertEqual(self.kills(),[]);self.assertEqual(self.starts(),[])
  def test_lock_busy_rejects(self):
   self.config['lock_busy']=True;r=self.run_mode('tun');self.assertFalse(r['ok']);self.assertEqual(self.kills(),[])
+ def test_symlinked_slot_binary_owned(self):
+  core=self.root/'data/tailscale/bin/tailscaled';slot=self.root/'data/u60-runtime/engines/tailscale/versions/1.102.4/bin/tailscaled'
+  slot.parent.mkdir(parents=True,exist_ok=True);slot.write_bytes(core.read_bytes());slot.chmod(0o755)
+  core.unlink();core.symlink_to(slot)
+  exe=self.root/'proc/80001/exe';exe.unlink();exe.symlink_to(os.path.realpath(slot))
+  r=self.run_mode('status');self.assertTrue(r['ok']);self.assertTrue(r['running']);self.assertEqual(self.starts(),[])
 
 if __name__=='__main__':unittest.main()

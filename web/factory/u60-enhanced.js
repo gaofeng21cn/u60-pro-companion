@@ -5,7 +5,7 @@ define(['jquery','service_helper','config/config','u60-web-model','u60-web-advan
  window.__u60EnhancedCache=cache;
  var root,dialog,snapshot,tab='overview',busy=false,reading=false,alive=0,lastRead=0,lastInteraction=0,focusBack,advancedReading=false,advancedData=cache.advanced,advancedAt=cache.advancedAt,issues=cache.issues||(cache.issues={}),noticeText='';
  var hashTabs={"#u60_enhanced":"overview","#u60_enhanced_network":"network","#u60_enhanced_clash":"clash","#u60_enhanced_tailscale":"tailscale","#u60_enhanced_device":"device","#u60_enhanced_more":"more","#u60_enhanced_esim":"esim"};
- var pageMeta={overview:['总览','查看当前连接与服务状态，进入常用管理。'],network:['网络','Wi-Fi 上游、AUTO / WAN / LAN'],clash:['代理','Clash / Mihomo · 管理节点、订阅与分流规则'],tailscale:['组网','Tailscale · 连接远程设备，管理内网访问与出口'],device:['电源','充电上限、供电方向、待机服务'],more:['工具','诊断、版本与维护工具'],esim:['eSIM','管理卡槽中的可插拔 eUICC 配置文件']};
+ var pageMeta={overview:['总览','查看当前连接与服务状态，进入常用管理。'],network:['网络','Wi-Fi 上游、AUTO / WAN / LAN'],clash:['代理','Clash / Mihomo · 管理节点、订阅与分流规则'],tailscale:['组网','Tailscale · 连接远程设备，管理内网访问与出口'],device:['电源','充电上限、供电方向、待机服务'],more:['工具','在线更新、多版本引擎槽、无线信号与网络诊断'],esim:['eSIM','管理卡槽中的可插拔 eUICC 配置文件']};
  function hashFor(value){return value==='overview'?'#u60_enhanced':'#u60_enhanced_'+value;}
  function tabFromHash(){return hashTabs[location.hash]||'overview';}
  function clearCache(){cache.snapshot=null;cache.snapshotAt=0;cache.advanced={};cache.advancedAt={};cache.issues={};issues=cache.issues;noticeText='';snapshot=null;lastRead=0;advancedData=cache.advanced;advancedAt=cache.advancedAt;if(present())root.find('.u60-content').empty();}
@@ -15,7 +15,7 @@ define(['jquery','service_helper','config/config','u60-web-model','u60-web-advan
   if(!present())return;var keys=['state','advanced.'+tab,'action'],messages=keys.filter(function(k){return issues[k];}).map(function(k){return issues[k];}),failed=messages.length>0;
   if(noticeText&&messages.indexOf(noticeText)<0)messages.push(noticeText);
   var notice=root.find('.u60-notice'),nextNotice=messages.join('\n');if(notice.text()!==nextNotice)notice.text(nextNotice);notice.toggleClass('error',failed).attr({'role':failed?'alert':'status','aria-live':failed?'assertive':'polite'});
-  var at=(tab==='clash'||tab==='tailscale')&&advancedData[tab]?advancedAt[tab]:cache.snapshotAt,state=model.stateFreshness(at,{busy:busy,reading:reading||advancedReading,failed:!!issues.state||!!issues['advanced.'+tab]}),received=state.receivedAt?new Date(state.receivedAt).toLocaleTimeString('zh-CN',{hour12:false}):null;
+  var at=(tab==='clash'||tab==='tailscale'||tab==='more')&&advancedData[tab]?advancedAt[tab]:cache.snapshotAt,state=model.stateFreshness(at,{busy:busy,reading:reading||advancedReading,failed:!!issues.state||!!issues['advanced.'+tab]}),received=state.receivedAt?new Date(state.receivedAt).toLocaleTimeString('zh-CN',{hour12:false}):null;
   var text=state.kind==='fresh'?'已同步 '+received+' · '+state.age+' 秒前':state.label+(received?' · 上次同步 '+received:'');
   root.find('.u60-sync').text(text).attr('data-state',state.kind);
   root.find('.u60-reading-state').text(state.label).attr('data-state',state.kind);
@@ -134,10 +134,12 @@ define(['jquery','service_helper','config/config','u60-web-model','u60-web-advan
    var values=[['代理',model.proxyStatus(clash),({clash:'Clash 代理',direct:'直连',tailscale:'Tailscale 出口'})[d.network_profile]||model.displayValue(d.network_profile),'clash'],['组网',({Running:'已连接',Stopped:'已停止',NeedsLogin:'待登录',NeedsMachineAuth:'待管理端批准'})[d.tailscale_status]||model.displayValue(d.tailscale_status),'Tailscale 私网连接','tailscale'],['Wi-Fi 中继',relayValue,'连接上游 Wi-Fi','network'],['USB 连接',model.displayValue(d.usb_status),'区分数据线与外接网卡','network']];
    values.forEach(function(x){metrics.append(node('button','u60-metric').attr('type','button').append(node('span','u60-metric-label',x[0]),node('strong','',x[1]),node('span','u60-metric-detail',x[2]+' · 查看 ›')).on('click',function(){selectTab(x[3]);}));});content.append(metrics,renderConnectionReadings(),renderInternetAuth());
    if(verdict==='partial'||verdict==='unverified'||verdict==='core_down')content.append(node('p','u60-notice error','代理尚未完整生效：'+model.readable(clash.verdict_text||'请检查转发规则')));
-   var shortcuts=node('div','u60-shortcuts');[['device','电源管理','充电上限、供电方向与待机策略'],['more','工具与诊断','连通测试、无线信号与高级工具'],['esim','eSIM','管理卡槽中的可插拔 eUICC 配置文件']].forEach(function(x){shortcuts.append(node('button','u60-shortcut').append(node('strong','',x[1]),node('span','',x[2]),node('b','','›')).on('click',function(){selectTab(x[0]);}));});content.append(shortcuts);
+   if(d.update&&d.update.available_count>0)content.append(node('button','u60-shortcut u60-update-banner').attr('type','button').append(node('strong','','发现 '+d.update.available_count+' 项在线更新'),node('span','','前往工具页核验签名清单并热更引擎槽'),node('b','','›')).on('click',function(){selectTab('more');}));
+   var shortcuts=node('div','u60-shortcuts');[['device','电源管理','充电上限、供电方向与待机策略'],['more','更新与诊断','通道热更、引擎槽回退与连通测试'],['esim','eSIM','管理卡槽中的可插拔 eUICC 配置文件']].forEach(function(x){shortcuts.append(node('button','u60-shortcut').append(node('strong','',x[1]),node('span','',x[2]),node('b','','›')).on('click',function(){selectTab(x[0]);}));});content.append(shortcuts);
    content.append(node('p','u60-help','热点、蜂窝网络、流量套餐、短信及路由设置，请使用原厂菜单。'));
 
   }else{
+   if(tab==='more')content.append(advanced.render('more',advancedData.more||d.update||{},advancedApi()));
    if(tab!=='clash'&&tab!=='esim'){var grid=node('div','u60-grid');if(tab==='network')grid.append(renderConnectionReadings(),renderInternetAuth());model.filterSections(snapshot.sections,tab).forEach(function(s){grid.append(renderSection(s));});content.append(grid);}
    if(tab==='clash'&&!advancedData.clash){var basic=(snapshot.sections||[]).find(function(s){return s.id==='clash';});if(basic)content.append(renderSection({id:'clash-basic',title:'代理开关与模式',items:basic.items.filter(function(i){return i.id==='service'||i.id==='mode';})}));}
    if(tab==='esim'){var host=node('div','u60-esim');content.append(host);esim.render(host,d.esim||{},advancedApi());}
@@ -147,12 +149,12 @@ define(['jquery','service_helper','config/config','u60-web-model','u60-web-advan
    }
   }root.find('details').each(function(){if(Object.prototype.hasOwnProperty.call(openDetails,this.id))this.open=openDetails[this.id];});updateFeedback();}
  function loadAdvanced(force){
-  if(!present()||busy||reading||advancedReading||(tab!=='clash'&&tab!=='tailscale'&&tab!=='network')||dialog&&dialog[0].open)return;
+  if(!present()||busy||reading||advancedReading||(tab!=='clash'&&tab!=='tailscale'&&tab!=='network'&&tab!=='more')||dialog&&dialog[0].open)return;
   /* Connections are the one live view: refresh faster there, and keep the
    * slower cadence everywhere else so routine state reads stay cheap. */
   var ttl=advanced.intervalFor?advanced.intervalFor(tab):20000;
-  if(!force&&advancedData[tab]&&(Date.now()-(advancedAt[tab]||0)<ttl||Date.now()-lastInteraction<8000))return;var kind=tab,generation=alive;advancedReading=true;root.find('.u60-refresh').prop('disabled',true);updateFeedback();
-  call('web.'+kind+'.state',{}).then(function(r){if(generation!==alive||!present())return;if(!r||!r.ok){status(r&&r.message||'高级状态读取失败',true,'advanced.'+kind);return;}advancedData[kind]=r;cache.advanced[kind]=r;advancedAt[kind]=Date.now();cache.advancedAt[kind]=advancedAt[kind];clearIssue('advanced.'+kind);if(!(dialog&&dialog[0].open)&&tab===kind&&(force||Date.now()-lastInteraction>2000||!root.find('.u60-advanced').length))render();},function(e){if(generation===alive)status(e.message||String(e),true,'advanced.'+kind);}).always(function(){if(generation!==alive)return;advancedReading=false;root.find('.u60-refresh').prop('disabled',busy||reading);updateFeedback();if(tab!==kind)loadAdvanced(false);});
+  if(!force&&advancedData[tab]&&(Date.now()-(advancedAt[tab]||0)<ttl||Date.now()-lastInteraction<8000))return;var kind=tab,rpcName=kind==='more'?'update':kind,generation=alive;advancedReading=true;root.find('.u60-refresh').prop('disabled',true);updateFeedback();
+  call('web.'+rpcName+'.state',{}).then(function(r){if(generation!==alive||!present())return;if(!r||!r.ok){status(r&&r.message||'高级状态读取失败',true,'advanced.'+kind);return;}advancedData[kind]=r;cache.advanced[kind]=r;advancedAt[kind]=Date.now();cache.advancedAt[kind]=advancedAt[kind];clearIssue('advanced.'+kind);if(!(dialog&&dialog[0].open)&&tab===kind&&(force||Date.now()-lastInteraction>2000||!root.find('.u60-advanced').length))render();},function(e){if(generation===alive)status(e.message||String(e),true,'advanced.'+kind);}).always(function(){if(generation!==alive)return;advancedReading=false;root.find('.u60-refresh').prop('disabled',busy||reading);updateFeedback();if(tab!==kind)loadAdvanced(false);});
  }
  function pollEsim(){
   if(!present()||tab!=='esim'||busy||reading||advancedReading||dialog&&dialog[0].open)return;

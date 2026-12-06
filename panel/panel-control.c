@@ -25,7 +25,7 @@ static const char *jstr(const cJSON *o,const char *k){cJSON *v=jget(o,k);return 
 static cJSON *reply(int ok,const char *msg){cJSON *r=cJSON_CreateObject();cJSON_AddBoolToObject(r,"ok",ok);cJSON_AddStringToObject(r,"message",msg);return r;}
 static long long ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (long long)t.tv_sec*1000+t.tv_nsec/1000000;}
 static int run_cmd(const char *path,char *const argv[],const char *input,char *out,size_t cap){
- int in[2],op[2],status=0;size_t used=0,sent=0,total=input?strlen(input):0;pid_t pid;long long end=ms()+(!strcmp(path,"/data/u60-panel/panel-relay")?210000:!strcmp(path,"/data/u60-panel/wifi-relay.sh")?100000:!strcmp(path,"/data/u60-panel/wifi-band.sh")?95000:!strcmp(path,"/data/u60-panel/tailscale-mode.sh")?65000:((!strcmp(path,"/data/u60-panel/network-profile.sh")||!strcmp(path,"/data/u60-panel/tailscale-mode.sh")||!strcmp(path,"/data/u60-panel/wifi-band.sh"))?30000:8000));
+ int in[2],op[2],status=0;size_t used=0,sent=0,total=input?strlen(input):0;pid_t pid;long long end=ms()+(!strcmp(path,"/data/u60-panel/panel-relay")?210000:!strcmp(path,"/data/u60-panel/panel-web-control")?180000:!strcmp(path,"/data/u60-panel/wifi-relay.sh")?100000:!strcmp(path,"/data/u60-panel/wifi-band.sh")?95000:!strcmp(path,"/data/u60-panel/tailscale-mode.sh")?65000:((!strcmp(path,"/data/u60-panel/network-profile.sh")||!strcmp(path,"/data/u60-panel/tailscale-mode.sh")||!strcmp(path,"/data/u60-panel/wifi-band.sh"))?30000:!strcmp(path,"/data/u60-panel/panel-ubus")?15000:8000));
  if(!cap)return 0;if(out)out[0]=0;if(pipe(in))return 0;if(pipe(op)){close(in[0]);close(in[1]);return 0;}
  pid=fork();if(pid<0){close(in[0]);close(in[1]);close(op[0]);close(op[1]);return 0;}
  if(!pid){dup2(in[0],0);dup2(op[1],1);int nul=open("/dev/null",O_WRONLY);if(nul>=0)dup2(nul,2);close(in[0]);close(in[1]);close(op[0]);close(op[1]);if(nul>2)close(nul);char *env[]={"PATH=/usr/sbin:/usr/bin:/sbin:/bin","LANG=C",NULL};execve(path,argv,env);_exit(127);}
@@ -41,23 +41,27 @@ static int run_cmd(const char *path,char *const argv[],const char *input,char *o
  if(bad&&!done){kill(pid,SIGKILL);waitpid(pid,&status,0);}if(writing)close(in[1]);close(op[0]);return !bad&&WIFEXITED(status)&&WEXITSTATUS(status)==0;
 }
 static cJSON *mock(const char *key){return cJSON_Duplicate(jget(fixture,key),1);}
+#include "panel-control-fast.h"
 static cJSON *ubus_call(const char *obj,const char *method,cJSON *args){
  if(fixture){char key[200];snprintf(key,sizeof(key),"%s.%s",obj,method);if(!strcmp(method,"wlan_uci_get_section"))snprintf(key,sizeof(key),"wifi.%s",jstr(args,"section"));
   if(!strcmp(obj,"zwrt_zte_sleep_faw.wakelock")&&!strcmp(method,"set_ufi_sleep")){fixture_write_count++;if(cJSON_IsTrue(jget(fixture,"reject_writes")))return NULL;if(!cJSON_IsTrue(jget(fixture,"stale_readback")))cJSON_ReplaceItemInObject(fixture,"wifi_idle_minutes",cJSON_CreateString(jstr(args,"ufiSleepTime")));return cJSON_CreateObject();}
   if(!strcmp(method,"set")){fixture_write_count++;if(cJSON_IsTrue(jget(fixture,"reject_writes")))return NULL;
    if(!cJSON_IsTrue(jget(fixture,"stale_readback"))){cJSON *p; cJSON_ArrayForEach(p,args){char k[128];snprintf(k,sizeof(k),"wifi.%s",p->string);cJSON *dest=jget(fixture,k),*v;if(dest)cJSON_ArrayForEach(v,p)cJSON_ReplaceItemInObjectCaseSensitive(dest,v->string,cJSON_Duplicate(v,1));}}
    return cJSON_CreateObject();}return mock(key);}
- if(access("/data/u60-panel/panel-ubus",X_OK)==0){cJSON *r=cJSON_CreateObject();cJSON_AddStringToObject(r,"object",obj);cJSON_AddStringToObject(r,"method",method);cJSON_AddItemToObject(r,"args",args?cJSON_Duplicate(args,1):cJSON_CreateObject());char *in=cJSON_PrintUnformatted(r),out[65536];char *v[]={"panel-ubus",NULL};int ok=run_cmd("/data/u60-panel/panel-ubus",v,in,out,sizeof(out));memset(in,0,strlen(in));free(in);cJSON_Delete(r);return ok?cJSON_Parse(out):NULL;}
- char *json=args?cJSON_PrintUnformatted(args):strdup("{}");char buf[65536];char *av[]={"ubus","-t","5","call",(char*)obj,(char*)method,json,NULL};int ok=run_cmd("/bin/ubus",av,NULL,buf,sizeof(buf));free(json);return ok?cJSON_Parse(buf):NULL;
+ char memo_key[256]={0};int can_memo=state_cache_active&&ubus_is_readonly_call(obj,method);
+ if(can_memo){cJSON *cached=NULL;ubus_memo_key(obj,method,args,memo_key,sizeof(memo_key));if(ubus_memo_find(memo_key,&cached))return cached;}
+ cJSON *parsed=NULL;
+ if(access("/data/u60-panel/panel-ubus",X_OK)==0){cJSON *r=cJSON_CreateObject();cJSON_AddStringToObject(r,"object",obj);cJSON_AddStringToObject(r,"method",method);cJSON_AddItemToObject(r,"args",args?cJSON_Duplicate(args,1):cJSON_CreateObject());char *in=cJSON_PrintUnformatted(r),out[65536];char *v[]={"panel-ubus",NULL};int ok=run_cmd("/data/u60-panel/panel-ubus",v,in,out,sizeof(out));memset(in,0,strlen(in));free(in);cJSON_Delete(r);parsed=ok?cJSON_Parse(out):NULL;}
+ else{char *json=args?cJSON_PrintUnformatted(args):strdup("{}");char buf[65536];char *av[]={"ubus","-t","5","call",(char*)obj,(char*)method,json,NULL};int ok=run_cmd("/bin/ubus",av,NULL,buf,sizeof(buf));free(json);parsed=ok?cJSON_Parse(buf):NULL;}
+ if(can_memo)ubus_memo_put(memo_key,parsed!=NULL,parsed);
+ return parsed;
 }
 static int firmware_success(const cJSON *r){if(!cJSON_IsObject(r))return 0;cJSON *v=jget(r,"error_code");if(cJSON_IsNumber(v)&&v->valuedouble!=0)return 0;if(cJSON_IsString(v)&&*v->valuestring&&strcmp(v->valuestring,"0"))return 0;v=jget(r,"result");if(cJSON_IsString(v)&&strcmp(v->valuestring,"success")&&strcmp(v->valuestring,"0"))return 0;if(cJSON_IsBool(v)&&!cJSON_IsTrue(v))return 0;if(cJSON_IsNumber(v)&&v->valuedouble!=0)return 0;return !jget(r,"error");}
 static cJSON *ubus_read(const char *obj,const char *method){return ubus_call(obj,method,NULL);}
 static cJSON *wifi_read(const char *section){cJSON *a=cJSON_CreateObject();cJSON_AddStringToObject(a,"section",section);cJSON *r=ubus_call("zwrt_wlan","wlan_uci_get_section",a);cJSON_Delete(a);return r;}
 static cJSON *ts_api(const char *endpoint,cJSON *patch){
  if(fixture){if(patch){fixture_write_count++;if(cJSON_IsTrue(jget(fixture,"reject_writes")))return NULL;cJSON *p=jget(fixture,"ts.prefs"),*v;if(!cJSON_IsTrue(jget(fixture,"stale_readback")))cJSON_ArrayForEach(v,patch){if(!strstr(v->string,"Set")){cJSON_ReplaceItemInObjectCaseSensitive(p,v->string,cJSON_Duplicate(v,1));if(!strcmp(v->string,"WantRunning"))cJSON_ReplaceItemInObject(jget(fixture,"ts.status"),"BackendState",cJSON_CreateString(cJSON_IsTrue(v)?"Running":"Stopped"));}}return cJSON_Duplicate(p,1);}return mock(!strcmp(endpoint,"prefs")?"ts.prefs":"ts.status");}
- char url[160],out[262144];snprintf(url,sizeof(url),"http://local-tailscaled.sock/localapi/v0/%s",endpoint);char *body=patch?cJSON_PrintUnformatted(patch):NULL;
- char *av[]={"curl","--silent","--fail","--max-time","6","--unix-socket","/tmp/tailscale/tailscaled.sock","-H","Content-Type: application/json",patch?"-XPATCH":"-XGET",url,patch?"--data-binary":NULL,patch?"@-":NULL,NULL};
- int ok=run_cmd("/usr/bin/curl",av,body,out,sizeof(out));free(body);return ok?cJSON_Parse(out):NULL;
+ return ts_api_unix(endpoint,patch);
 }
 static int tun_ready(void){return fixture?cJSON_IsTrue(jget(fixture,"tun_ready")):access("/sys/class/net/tailscale0",F_OK)==0;}
 static void copy_value(cJSON *out,const char *key,const cJSON *src,const char *src_key){cJSON *v=jget(src,src_key);if(v&&!(cJSON_IsString(v)&&!v->valuestring[0]))cJSON_AddItemToObject(out,key,cJSON_Duplicate(v,1));else cJSON_AddNullToObject(out,key);}
@@ -80,6 +84,8 @@ static int stringeq(const cJSON *a,const char *k,const char *s){return cJSON_IsS
 
 #if defined(__has_include)
 #if __has_include("panel-advanced-control.h")
+#define CHARGE_HASH_FILE panel_sha256_file
+#define RADIO_HASH_FILE panel_sha256_file
 #include "panel-advanced-control.h"
 #define HAVE_ADVANCED_CONTROL 1
 #include "panel-diagnostics.h"
@@ -90,13 +96,14 @@ static int stringeq(const cJSON *a,const char *k,const char *s){return cJSON_IsS
 #include "panel-radio-tools.h"
 #endif
 #endif
-static cJSON *profile_run(const char *profile){if(fixture){if(!strcmp(profile,"status")){cJSON *r=cJSON_CreateObject();cJSON_AddStringToObject(r,"profile",*jstr(fixture,"profile")?jstr(fixture,"profile"):"direct");return r;}fixture_write_count++;if(cJSON_IsTrue(jget(fixture,"profile_failure")))return reply(0,"fixture profile failure");cJSON_DeleteItemFromObject(fixture,"profile");cJSON_AddStringToObject(fixture,"profile",profile);return reply(1,"fixture profile success");}char out[4096];char *av[]={"network-profile.sh",(char*)profile,NULL};int ok=run_cmd("/data/u60-panel/network-profile.sh",av,NULL,out,sizeof(out));cJSON *r=cJSON_Parse(out);if(cJSON_IsObject(r)&&cJSON_IsBool(jget(r,"ok"))&&(!cJSON_IsTrue(jget(r,"ok"))||ok)){if(!*jstr(r,"message"))cJSON_AddStringToObject(r,"message",cJSON_IsTrue(jget(r,"ok"))?"出口状态已回读":cJSON_IsTrue(jget(r,"fail_closed"))?"出口回退失败，已阻断公网转发；本地管理仍可用":*jstr(r,"kept")?"切换失败，已恢复原出口":"出口操作失败，未确认生效，请检查网络");return r;}cJSON_Delete(r);return reply(0,"上网出口脚本执行失败；请检查当前出口状态");}
+static cJSON *profile_run(const char *profile){if(fixture){if(!strcmp(profile,"status")){cJSON *r=cJSON_CreateObject();cJSON_AddStringToObject(r,"profile",*jstr(fixture,"profile")?jstr(fixture,"profile"):"direct");return r;}fixture_write_count++;if(cJSON_IsTrue(jget(fixture,"profile_failure")))return reply(0,"fixture profile failure");cJSON_DeleteItemFromObject(fixture,"profile");cJSON_AddStringToObject(fixture,"profile",profile);return reply(1,"fixture profile success");}if(!strcmp(profile,"status"))return profile_status_fast(tun_ready());char out[4096];char *av[]={"network-profile.sh",(char*)profile,NULL};int ok=run_cmd("/data/u60-panel/network-profile.sh",av,NULL,out,sizeof(out));cJSON *r=cJSON_Parse(out);if(cJSON_IsObject(r)&&cJSON_IsBool(jget(r,"ok"))&&(!cJSON_IsTrue(jget(r,"ok"))||ok)){if(!*jstr(r,"message"))cJSON_AddStringToObject(r,"message",cJSON_IsTrue(jget(r,"ok"))?"出口状态已回读":cJSON_IsTrue(jget(r,"fail_closed"))?"出口回退失败，已阻断公网转发；本地管理仍可用":*jstr(r,"kept")?"切换失败，已恢复原出口":"出口操作失败，未确认生效，请检查网络");return r;}cJSON_Delete(r);return reply(0,"上网出口脚本执行失败；请检查当前出口状态");}
 static cJSON *network_profile(const cJSON *args){const char *p=jstr(args,"profile");if(strcmp(p,"clash")&&strcmp(p,"direct")&&strcmp(p,"tailscale"))return reply(0,"无效上网出口");if(!strcmp(p,"tailscale")&&!tun_ready())return reply(0,"需要先完成 TUN 迁移并选择可用出口节点");cJSON *r=profile_run(p);int ok=cJSON_IsTrue(jget(r,"ok"));if(!ok)return r;cJSON_Delete(r);if(ok){r=profile_run("status");ok=stringeq(r,"profile",p);cJSON_Delete(r);}return reply(ok,ok?"上网出口已切换并回读确认":"出口切换未通过验收；请检查当前配置和回退状态");}
 
 #include "panel-esim-control.h"
 #include "panel-auth-control.h"
 #include "panel-network-control.h"
 #include "panel-auth-bypass.h"
+#include "panel-update.h"
 
 static cJSON *ts_mode_run(const char *mode){
  if(fixture){cJSON*r=reply(1,"模式已回读");int tun=cJSON_IsTrue(jget(fixture,"tun_ready"));if(strcmp(mode,"status")){fixture_write_count++;if(cJSON_IsTrue(jget(fixture,"mode_failure"))){cJSON_Delete(r);r=reply(0,"模式迁移失败，已恢复原模式");cJSON_AddBoolToObject(r,"rolled_back",1);return r;}tun=!strcmp(mode,"tun");cJSON_ReplaceItemInObject(fixture,"tun_ready",cJSON_CreateBool(tun));}cJSON_AddStringToObject(r,"mode",tun?"tun":"userspace");return r;}
@@ -105,6 +112,7 @@ static cJSON *ts_mode_run(const char *mode){
 }
 static cJSON *ts_lan_run(const char *command){
  if(fixture){int on=cJSON_IsTrue(jget(fixture,"lan_gateway"));if(strcmp(command,"status")){if(!strcmp(command,"on")&&!tun_ready())return reply(0,"请先开启 TUN");fixture_write_count++;on=!strcmp(command,"on");cJSON_DeleteItemFromObject(fixture,"lan_gateway");cJSON_AddBoolToObject(fixture,"lan_gateway",on);}cJSON *r=reply(1,"");cJSON_AddBoolToObject(r,"enabled",on);cJSON_AddBoolToObject(r,"active",on&&tun_ready());return r;}
+ if(!strcmp(command,"status")){cJSON *fast=ts_lan_status_fast(tun_ready());if(fast)return fast;}
  char out[4096];char *v[]={"tailscale-lan.sh",(char*)command,NULL};int ok=run_cmd("/data/u60-panel/tailscale-lan.sh",v,NULL,out,sizeof(out));cJSON*r=cJSON_Parse(out);if(r&&cJSON_IsBool(jget(r,"ok"))&&(!cJSON_IsTrue(jget(r,"ok"))||ok))return r;cJSON_Delete(r);return reply(0,"组网网关暂不可用");
 }
 static cJSON *ts_mode_action(const cJSON *args){
@@ -115,8 +123,18 @@ static cJSON *ts_mode_action(const cJSON *args){
 }
 
 static cJSON *wifi_crypto(cJSON *req){char *input=cJSON_PrintUnformatted(req),out[4096];char *av[]={"panel-wifi-crypto",NULL};int ok=run_cmd("/data/u60-panel/panel-wifi-crypto",av,input,out,sizeof(out));memset(input,0,strlen(input));free(input);cJSON *r=ok?cJSON_Parse(out):NULL;memset(out,0,sizeof(out));return r;}
-static int wifi_password_verified(void){if(fixture)return cJSON_IsTrue(jget(fixture,"crypto_ready"));struct stat st;if(lstat("/data/u60-panel/wifi-password-verified",&st)||!S_ISREG(st.st_mode)||st.st_uid!=0||(st.st_mode&0022))return 0;FILE *f=fopen("/data/u60-panel/wifi-password-verified","r");if(!f)return 0;char marker[512];size_t n=fread(marker,1,sizeof(marker)-1,f);marker[n]=0;fclose(f);cJSON *m=cJSON_Parse(marker);const char *paths[]={"/usr/bin/zte_topsw_wlan","/usr/lib/libztecrypto.so"},*keys[]={"wlan_sha256","crypto_sha256"};int ok=m!=NULL;for(int i=0;i<2&&ok;i++){const char *want=jstr(m,keys[i]);if(strlen(want)!=64){ok=0;break;}char out[256];char *av[]={"sha256sum",(char*)paths[i],NULL};const char *sha=access("/usr/bin/sha256sum",X_OK)==0?"/usr/bin/sha256sum":"/bin/sha256sum";ok=run_cmd(sha,av,NULL,out,sizeof(out))&&!strncmp(out,want,64)&&(out[64]==' '||out[64]=='\t');}cJSON_Delete(m);return ok;}
-static int wifi_crypto_ready(void){if(fixture)return cJSON_IsTrue(jget(fixture,"crypto_ready"));if(!wifi_password_verified()||access("/data/u60-panel/panel-ubus",X_OK)||access("/data/u60-panel/panel-wifi-crypto",X_OK))return 0;cJSON *q=cJSON_CreateObject();cJSON_AddStringToObject(q,"action","selftest");cJSON *r=wifi_crypto(q);int ok=cJSON_IsTrue(jget(r,"ok"));cJSON_Delete(q);cJSON_Delete(r);return ok;}
+static int wifi_crypto_ready(void){
+ if(fixture)return cJSON_IsTrue(jget(fixture,"crypto_ready"));
+ char digests[140]={0},expected[200]={0},cached[200]={0};
+ struct stat st;
+ if(!wifi_password_verified_fast(digests,sizeof(digests))||access("/data/u60-panel/panel-ubus",X_OK)||stat("/data/u60-panel/panel-wifi-crypto",&st)||!(st.st_mode&0111))return 0;
+ snprintf(expected,sizeof(expected),"%s:%lld:%lld",digests,(long long)st.st_mtime,(long long)st.st_size);
+ int sfd=open("/tmp/u60-wifi-crypto.ok",O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+ if(sfd>=0){struct stat sst;if(!fstat(sfd,&sst)&&S_ISREG(sst.st_mode)&&sst.st_uid==geteuid()&&!(sst.st_mode&0077)){ssize_t n=read(sfd,cached,sizeof(cached)-1);if(n>0){cached[n]=0;if(!strcmp(cached,expected)){close(sfd);return 1;}}}close(sfd);}
+ cJSON *q=cJSON_CreateObject();cJSON_AddStringToObject(q,"action","selftest");cJSON *r=wifi_crypto(q);int ok=cJSON_IsTrue(jget(r,"ok"));cJSON_Delete(q);cJSON_Delete(r);
+ if(ok){char tmp[64];snprintf(tmp,sizeof(tmp),"/tmp/u60-wifi-crypto.ok.%ld",(long)getpid());int wfd=open(tmp,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600);if(wfd>=0){size_t el=strlen(expected);if(write(wfd,expected,el)==(ssize_t)el){close(wfd);if(rename(tmp,"/tmp/u60-wifi-crypto.ok"))unlink(tmp);}else{close(wfd);unlink(tmp);}}}
+ return ok;
+}
 static int uci_read_value(const char *key,char *out,size_t cap){char *av[]={"uci","-q","get",(char*)key,NULL};int ok=run_cmd("/sbin/uci",av,NULL,out,cap);if(ok){size_t n=strlen(out);while(n&&(out[n-1]=='\n'||out[n-1]=='\r'))out[--n]=0;}return ok;}
 /* Explicit screen request only: secrets never enter routine state snapshots. */
 static cJSON *wifi_show_password(const cJSON *args){
@@ -153,6 +171,7 @@ static cJSON *wifi_password(const cJSON *args){const char *ap=jstr(args,"section
 static int wifi_sleep_valid(const char *v){const char*allowed[]={"-1","5","10","20","30","60","120"};for(size_t n=0;n<sizeof(allowed)/sizeof(allowed[0]);n++)if(!strcmp(v,allowed[n]))return 1;return 0;}
 static int wifi_sleep_read(char*out,size_t cap){
  if(fixture)snprintf(out,cap,"%s",jstr(fixture,"wifi_idle_minutes"));
+ else if(uci_sleep_fast(out,cap)&&wifi_sleep_valid(out))return 1;
  else if(!uci_read_value("zwrt_sleep.ztmp_time.SysIdTime",out,cap))return 0;
  return wifi_sleep_valid(out);
 }
@@ -308,7 +327,7 @@ static void ts_sections(cJSON *root){
  toggle(s,"connected","私网组网开关","tailscale.connected",cJSON_IsTrue(jget(p,"WantRunning")),cJSON_IsBool(jget(p,"WantRunning")),"保留当前身份与其他偏好");
  cJSON *gateway=ts_lan_run("status");cJSON *gw=toggle(s,"lan-gateway","热点设备访问组网","tailscale.lan_gateway",cJSON_IsTrue(jget(gateway,"enabled")),cJSON_IsBool(jget(gateway,"enabled")),"所有热点设备可访问 Tailnet 的 100.x 地址，Clash 上网不变");
  if(cJSON_IsTrue(jget(gateway,"enabled"))&&!cJSON_IsTrue(jget(gateway,"active")))cJSON_ReplaceItemInObject(gw,"value",cJSON_CreateString("开启 · 等待 TUN"));copy_value(td,"lan_gateway",gateway,"enabled");copy_value(td,"lan_gateway_active",gateway,"active");cJSON_Delete(gateway);
- cJSON *mode_status=ts_mode_run("status");const char *mode_name=*jstr(mode_status,"mode")?jstr(mode_status,"mode"):(tun?"tun":"userspace");cJSON *mi=item(s,"mode","转发模式","choice",!strcmp(mode_name,"tun")?"TUN":"userspace","network.tailscale_mode",fixture||access("/data/u60-panel/tailscale-mode.sh",X_OK)==0,"切换会短暂重连；失败恢复原模式，复用现有身份");choice(mi,"TUN：内核转发","mode","tun");choice(mi,"userspace：本机组网","mode","userspace");cJSON_Delete(mode_status);
+ cJSON *mode_status=fixture?NULL:ts_mode_status_fast(backend,tun);if(!mode_status)mode_status=ts_mode_run("status");const char *mode_name=*jstr(mode_status,"mode")?jstr(mode_status,"mode"):(tun?"tun":"userspace");cJSON *mi=item(s,"mode","转发模式","choice",!strcmp(mode_name,"tun")?"TUN":"userspace","network.tailscale_mode",fixture||access("/data/u60-panel/tailscale-mode.sh",X_OK)==0,"切换会短暂重连；失败恢复原模式，复用现有身份");choice(mi,"TUN：内核转发","mode","tun");choice(mi,"userspace：本机组网","mode","userspace");cJSON_Delete(mode_status);
  const char *keys[]={"RouteAll","CorpDNS","ExitNodeAllowLANAccess"},*acts[]={"tailscale.accept_routes","tailscale.accept_dns","tailscale.allow_lan"},*labels[]={"接受其他设备路由","接受 Tailscale DNS","使用出口时允许访问局域网"};
  for(int n=0;n<3;n++){cJSON *control=toggle(s,keys[n],labels[n],acts[n],cJSON_IsTrue(jget(p,keys[n])),cJSON_IsBool(jget(p,keys[n])),n==0?"接收子网路由需先启用 TUN 转发模式":NULL);if(n==0&&!tun&&!cJSON_IsTrue(jget(p,keys[n])))cJSON_ReplaceItemInObject(control,"enabled",cJSON_CreateBool(0));copy_value(td,keys[n],p,keys[n]);}
  char cidr[64]="";int lan=lan_cidr(cidr,sizeof(cidr));int advertising=lan&&arr_has(jget(p,"AdvertiseRoutes"),cidr),offering=arr_has(jget(p,"AdvertiseRoutes"),"0.0.0.0/0");
@@ -331,8 +350,8 @@ static void read_stats(cJSON *root){
  /* Individual leaf interface counters only: excludes bridges, loopback, TUN and
   * duplicate IPv4/IPv6 references. No sum that double-counts a routed packet. */
  cJSON *netdev=cJSON_AddArrayToObject(d,"physical_interfaces");f=fopen("/proc/net/dev","r");if(f){char line[512];while(fgets(line,sizeof(line),f)){char dev[64];unsigned long long rx=0,tx=0;if(sscanf(line," %63[^:]: %llu %*u %*u %*u %*u %*u %*u %*u %llu",dev,&rx,&tx)!=3)continue;if(strncmp(dev,"eth",3)&&strncmp(dev,"usb",3)&&strncmp(dev,"ecm",3)&&strncmp(dev,"rndis",5)&&strncmp(dev,"rmnet",5)&&strncmp(dev,"wlan",4)&&strncmp(dev,"mhi",3))continue;cJSON *v=cJSON_CreateObject();cJSON_AddStringToObject(v,"name",dev);cJSON_AddNumberToObject(v,"rx_bytes",(double)rx);cJSON_AddNumberToObject(v,"tx_bytes",(double)tx);cJSON_AddItemToArray(netdev,v);}fclose(f);}
- /* A short sample avoids presenting lifetime cumulative CPU as current load. */
- unsigned long long v1[8]={0},v2[8]={0};int got=0;f=fopen("/proc/stat","r");if(f){got=fscanf(f,"cpu %llu %llu %llu %llu %llu %llu %llu %llu",&v1[0],&v1[1],&v1[2],&v1[3],&v1[4],&v1[5],&v1[6],&v1[7]);fclose(f);}if(got==8){struct timespec delay={0,100000000};nanosleep(&delay,NULL);f=fopen("/proc/stat","r");if(f){got=fscanf(f,"cpu %llu %llu %llu %llu %llu %llu %llu %llu",&v2[0],&v2[1],&v2[2],&v2[3],&v2[4],&v2[5],&v2[6],&v2[7]);fclose(f);}unsigned long long a=0,z=0;for(int k=0;k<8;k++){a+=v1[k];z+=v2[k];}if(got==8&&z>a)cJSON_AddNumberToObject(d,"cpu_percent",100.0*((z-a)-(v2[3]-v1[3])-(v2[4]-v1[4]))/(z-a));}if(!jget(d,"cpu_percent"))cJSON_AddNullToObject(d,"cpu_percent");info(sys,"cpu","CPU 使用率 (%)",d,"cpu_percent");
+ /* Persistent /tmp/u60-cpu-stat delta avoids blocking 100ms on every 10s poll. */
+ double cpu_pct=0;if(cpu_sample_fast(&cpu_pct))cJSON_AddNumberToObject(d,"cpu_percent",cpu_pct);else cJSON_AddNullToObject(d,"cpu_percent");info(sys,"cpu","CPU 使用率 (%)",d,"cpu_percent");
 }
 static cJSON *usb_role_run(const char *role){
  if(role&&!strcmp(role,"AUTO")&&relay_enabled())return reply(0,"请先断开Wi-Fi中继，再切换USB AUTO");
@@ -347,19 +366,18 @@ static cJSON *usb_role_run(const char *role){
 }
 static cJSON *usb_macnet_status(void){
  if(fixture)return mock("usb.macnet.status");
- char out[2048];char *av[]={"enable-usb-macnet.sh","status",NULL};
- int ok=run_cmd("/data/u60-panel/enable-usb-macnet.sh",av,NULL,out,sizeof(out));cJSON*r=cJSON_Parse(out);
- if(ok&&cJSON_IsObject(r)&&cJSON_IsBool(jget(r,"ok")))return r;
- cJSON_Delete(r);return reply(0,"USB 主机模式读取失败");
+ return usb_macnet_status_fast();
 }
 static cJSON *usb_macnet_owner(const char *command){
  if(fixture){if(!strcmp(command,"status"))return mock("usb.macnet.owner");fixture_write_count++;return reply(!cJSON_IsTrue(jget(fixture,"reject_writes")),"USB request");}
+ if(!strcmp(command,"status"))return usb_macnet_owner_status_fast();
  char out[2048];char *av[]={"usb-macnet-owner.sh",(char*)command,NULL};
  int ok=run_cmd("/data/u60-panel/usb-macnet-owner.sh",av,NULL,out,sizeof(out));cJSON*r=cJSON_Parse(out);
  if(cJSON_IsObject(r)&&cJSON_IsBool(jget(r,"ok"))&&(!cJSON_IsTrue(jget(r,"ok"))||ok))return r;
  cJSON_Delete(r);return reply(0,"USB 设置尚未确认，请查看当前链路状态");
 }
 static cJSON *state(void){
+ state_cache_active=1;ubus_prefetch_state();
  cJSON *root=reply(1,"状态已读取；空值表示接口未提供数据");cJSON_AddObjectToObject(root,"data");cJSON_AddArrayToObject(root,"sections");wifi_sections(root);ts_sections(root);cJSON *d=jget(root,"data"),*s=section(root,"usb","USB 网络"),*usb=ubus_read("zwrt_bsp.usb","list"),*wan=ubus_read("zwrt_router.api","router_get_wan_mode_para");cJSON *ud=cJSON_AddObjectToObject(d,"usb");copy_value(ud,"mode",usb,"mode");copy_value(ud,"connected",usb,"connect");copy_value(ud,"adapter",usb,"usb2rj45");copy_value(ud,"wan_mode",wan,"opms_wan_mode");
  cJSON *us=usb_role_run(NULL);cJSON_AddStringToObject(ud,"badge",jstr(us,"badge"));copy_value(ud,"state",us,"state");copy_value(ud,"requested",us,"requested");
  const char *message=*jstr(us,"message")?jstr(us,"message"):"网口状态未知";
@@ -409,9 +427,11 @@ static cJSON *state(void){
  auth_bypass_sections(root);
  if(!fixture)network_control_sections(root);
  esim_sections(root);
+ if(!fixture||jget(fixture,"update.status"))update_sections(root);
+ ubus_memo_clear();
  return root;
 }
-static cJSON *dispatch(const cJSON *r){const char *a=jstr(r,"action");cJSON *args=jget(r,"args");if(!strcmp(a,"state"))return state();if(!cJSON_IsObject(args))return reply(0,"args 必须是对象");if(!strcmp(a,"system.power")){int reboot=0;if(!boolarg(args,"reboot",&reboot))return reply(0,"reboot 必须是布尔值");if(fixture){fixture_write_count++;return reply(1,"测试：已请求电源操作");}cJSON *p=cJSON_CreateObject();cJSON_AddStringToObject(p,"moduleName","web");cJSON *res=ubus_call("zwrt_mc.device.manager",reboot?"device_reboot":"device_poweroff",p);cJSON_Delete(p);if(!firmware_success(res)){cJSON_Delete(res);return reply(0,"电源操作未获原厂接口确认");}cJSON_Delete(res);return reply(1,reboot?"已请求重启":"已请求关机");}if(!strncmp(a,"wifi.",5))return wifi_action(a,args);if(!strcmp(a,"tailscale.exit"))return ts_exit_transaction(args);if(!strncmp(a,"tailscale.",10))return ts_action(a,args);if(!strcmp(a,"network.profile"))return network_profile(args);if(!strcmp(a,"network.tailscale_mode"))return ts_mode_action(args);
+static cJSON *dispatch(const cJSON *r){const char *a=jstr(r,"action");cJSON *args=jget(r,"args");if(!strcmp(a,"state"))return state();if(!cJSON_IsObject(args))return reply(0,"args 必须是对象");if(!strncmp(a,"update.",7))return update_action(a,args);if(!strcmp(a,"system.power")){int reboot=0;if(!boolarg(args,"reboot",&reboot))return reply(0,"reboot 必须是布尔值");if(fixture){fixture_write_count++;return reply(1,"测试：已请求电源操作");}cJSON *p=cJSON_CreateObject();cJSON_AddStringToObject(p,"moduleName","web");cJSON *res=ubus_call("zwrt_mc.device.manager",reboot?"device_reboot":"device_poweroff",p);cJSON_Delete(p);if(!firmware_success(res)){cJSON_Delete(res);return reply(0,"电源操作未获原厂接口确认");}cJSON_Delete(res);return reply(1,reboot?"已请求重启":"已请求关机");}if(!strncmp(a,"wifi.",5))return wifi_action(a,args);if(!strcmp(a,"tailscale.exit"))return ts_exit_transaction(args);if(!strncmp(a,"tailscale.",10))return ts_action(a,args);if(!strcmp(a,"network.profile"))return network_profile(args);if(!strcmp(a,"network.tailscale_mode"))return ts_mode_action(args);
 #ifdef HAVE_ADVANCED_CONTROL
  if(!fixture){
   cJSON *network=network_control_action(a,args);if(network)return network;
@@ -436,7 +456,7 @@ int main(int argc,char **argv){signal(SIGPIPE,SIG_IGN);
  char input[16385];size_t n=fread(input,1,sizeof(input)-1,stdin);input[n]=0;const char *end=NULL;cJSON *request=NULL,*result=NULL;
  if(n<sizeof(input)-1)request=cJSON_ParseWithOpts(input,&end,1);
  if(!cJSON_IsObject(request))result=reply(0,"无效 JSON 请求或请求超过 16 KiB");else {
- int lock=-1,locked=0;int mutation=strcmp(jstr(request,"action"),"state")&&strcmp(jstr(request,"action"),"wifi.show_password")&&strcmp(jstr(request,"action"),"tailscale.peer_test")&&strcmp(jstr(request,"action"),"esim.state");
+ int lock=-1,locked=0;int mutation=strcmp(jstr(request,"action"),"state")&&strcmp(jstr(request,"action"),"wifi.show_password")&&strcmp(jstr(request,"action"),"tailscale.peer_test")&&strcmp(jstr(request,"action"),"esim.state")&&strncmp(jstr(request,"action"),"update.",7)!=0;
  if(mutation&&!fixture){lock=open("/tmp/u60-control.lock",O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);long long until=ms()+3000;if(lock>=0){while(ms()<until){if(!flock(lock,LOCK_EX|LOCK_NB)){locked=1;break;}struct timespec t={0,50000000};nanosleep(&t,NULL);}}}
  if(mutation&&!fixture&&!locked)result=reply(0,"另一个设置正在执行，请稍后重试");
  else if(mutation&&!fixture&&strcmp(jstr(request,"action"),"power.standby")&&access("/tmp/u60-standby/active",F_OK)==0)result=reply(0,"正在恢复休眠前的服务，请稍后重试");
