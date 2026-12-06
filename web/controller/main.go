@@ -33,12 +33,18 @@ type Request struct {
 	Args   M      `json:"args"`
 }
 type App struct {
-	root, tsSock, panelDir string
-	apiBase                string
-	http                   *http.Client
-	validate               func(string) error
-	reload                 func() error
-	testAPI                func(string, string, any) (M, error)
+	root, tsSock, panelDir            string
+	dataRoot, runtimeRoot, tmpRoot    string
+	stockWebDir                       string
+	apiBase                           string
+	http                              *http.Client
+	updateDirectHTTP, updateProxyHTTP *http.Client
+	validate                          func(string) error
+	reload                            func() error
+	testAPI                           func(string, string, any) (M, error)
+	testTrustRoots                    *TrustRootsFile
+	testDeviceEnv                     func() DeviceUpdateEnv
+	testHealthVerify                  func(map[string]bool) error
 }
 
 func fail(s string) M    { return M{"ok": false, "message": s} }
@@ -1501,12 +1507,35 @@ func (a *App) dispatch(r Request) M {
 		}
 		out["report"] = M{"title": "Tailscale 网络诊断", "lines": lines}
 		return out
+	case "web.update.state", "update.state":
+		return a.updateState()
+	case "web.update.config", "update.config":
+		return a.updateConfigSave(r.Args)
+	case "web.update.check", "update.check":
+		return a.updateCheck(r.Args)
+	case "web.update.apply", "update.apply":
+		return a.updateApply(r.Args, false)
+	case "web.update.tick", "update.tick":
+		return a.updateApply(r.Args, true)
+	case "web.update.rollback", "update.rollback":
+		return a.updateRollback(r.Args)
+	case "web.update.qualification", "update.qualification":
+		return a.updateQualification()
 	}
 	return fail("不支持的网页操作")
 }
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "--manifest-tool" {
+		os.Exit(runManifestTool(os.Args[2:]))
+	}
 	result := func() M {
-		if len(os.Args) != 1 {
+		dataRoot := "/data"
+		tmpRoot := "/tmp"
+		if len(os.Args) == 3 && os.Args[1] == "--test-root" && os.Args[2] != "" {
+			dataRoot = filepath.Join(os.Args[2], "data")
+			tmpRoot = filepath.Join(os.Args[2], "tmp")
+			_ = os.MkdirAll(tmpRoot, 0700)
+		} else if len(os.Args) != 1 {
 			return fail("仅支持标准输入请求")
 		}
 		b, e := io.ReadAll(io.LimitReader(os.Stdin, 16385))
@@ -1523,9 +1552,9 @@ func main() {
 		if dec.Decode(&extra) != io.EOF {
 			return fail("请求格式无效")
 		}
-		read := r.Action == "web.clash.state" || r.Action == "web.clash.diagnose" || r.Action == "web.tailscale.state" || r.Action == "web.tailscale.netcheck" || r.Action == "web.network.state"
+		read := r.Action == "web.clash.state" || r.Action == "web.clash.diagnose" || r.Action == "web.tailscale.state" || r.Action == "web.tailscale.netcheck" || r.Action == "web.network.state" || strings.HasPrefix(r.Action, "web.update.") || strings.HasPrefix(r.Action, "update.")
 		if !read {
-			f, e := os.OpenFile("/tmp/u60-control.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+			f, e := os.OpenFile(filepath.Join(tmpRoot, "u60-control.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 			if e != nil {
 				return fail("控制锁不可用")
 			}
@@ -1538,11 +1567,18 @@ func main() {
 				time.Sleep(50 * time.Millisecond)
 			}
 			defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-			if _, e = os.Stat("/tmp/u60-standby/active"); e == nil {
+			if _, e = os.Stat(filepath.Join(tmpRoot, "u60-standby", "active")); e == nil {
 				return fail("正在恢复休眠前的服务，请稍后重试")
 			}
 		}
-		a := &App{root: "/data/u60-clash", panelDir: "/data/u60-panel", tsSock: "/tmp/tailscale/tailscaled.sock", http: &http.Client{Timeout: 15 * time.Second}}
+		a := &App{
+			dataRoot: dataRoot,
+			tmpRoot:  tmpRoot,
+			root:     filepath.Join(dataRoot, "u60-clash"),
+			panelDir: filepath.Join(dataRoot, "u60-panel"),
+			tsSock:   filepath.Join(tmpRoot, "tailscale", "tailscaled.sock"),
+			http:     &http.Client{Timeout: 15 * time.Second},
+		}
 		a.validate = func(path string) error {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()

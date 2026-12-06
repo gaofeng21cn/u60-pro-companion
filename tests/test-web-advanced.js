@@ -162,4 +162,46 @@ assert.strictEqual(allNodes(advanced.render('clash',many,api)).filter(n=>n.cls.s
 const search=allNodes(manyView).find(n=>n.attrs['aria-label']==='搜索节点');search.handlers.input.call({value:'Node 39'});assert.strictEqual(rows().length,1);assert(texts(rows()[0]).includes('Node 39'));
 const empty=advanced.render('clash',Object.assign({},base,{providers:[]}),api);findButton(empty,'添加订阅').handlers.click();assert(findButton(empty,'＋ 新增订阅'),'empty-state action reaches the subscription form');
 subtabButton('节点').handlers.click();
-console.log('web advanced: passed; verdicts, default node view, favorites/recents, auto-select, refresh cadence');
+
+// Online Update & Multi-Version Engine Slot Center under 'more' tab.
+const updateSample = {
+  channel: 'stable', policy: 'smart', firmware: 'B31', kernel: '5.15.194-perf', boot_abi: 1,
+  metered: true, metered_blocked: true, metered_hint: '当前为蜂窝网络，包含大体积引擎载荷，需手动确认后下载',
+  free_bytes: 536870912, available_count: 2, download_bytes: 12582912,
+  rollback_ready: true, qualification_ready: true,
+  snapshot_id: 'stable-20261205-0.2.5', notes: '新增多版本软链热更与 15s 健康探针',
+  last_route_used: 'mirror', last_applied_summary: 'companion 0.2.4→0.2.5',
+  slots: [
+    { id: 'companion', label: '伴侣与网页壳', plane: 'L2', current: '0.2.4', previous: '0.2.3', candidate: '0.2.5', size_bytes: 2097152, status: 'update_available', updatable: true, rollback_ready: true, quarantined_error: '' },
+    { id: 'mihomo', label: 'Mihomo 代理引擎', plane: 'L3', current: '1.19.31', previous: '', candidate: '1.19.32', size_bytes: 10485760, status: 'update_available', updatable: true, rollback_ready: false, quarantined_error: '' },
+    { id: 'tailscale', label: 'Tailscale 组网引擎', plane: 'L3', current: '1.102.4', previous: '', candidate: '1.104.0', size_bytes: 28311552, status: 'quarantined', updatable: false, rollback_ready: false, quarantined_error: 'Tailscale 引擎重启未通过' },
+  ],
+};
+const updateViewNode = advanced.render('more', updateSample, api);
+const updateText = texts(updateViewNode).join('\n');
+for (const want of [
+  '在线更新与通道策略', '发现 2 项可用更新', 'Stable 稳定通道',
+  '新增多版本软链热更与 15s 健康探针', '当前为蜂窝网络，包含大体积引擎载荷',
+  'B31 · 5.15.194-perf · ABI v1', '伴侣与网页壳', 'Mihomo 代理引擎', '自愈隔离原因：Tailscale 引擎重启未通过',
+]) {
+  assert(updateText.includes(want), `missing ${want} in\n${updateText}`);
+}
+assert.strictEqual(findButton(updateViewNode, '稳定通道 · 当前').disabled, true);
+findButton(updateViewNode, '先行通道').handlers.click();
+assert.deepStrictEqual(opened.pop(), { label: '切换至先行通道', type: 'action', action: 'web.update.config', args: { channel: 'canary' }, confirm: false, enabled: true });
+findButton(updateViewNode, '检查通道更新').handlers.click();
+assert.deepStrictEqual(opened.pop(), { label: '检查通道更新', type: 'action', action: 'web.update.check', args: {}, confirm: false, enabled: true });
+findButton(updateViewNode, '一键应用更新 (2)').handlers.click();
+const applyAll = opened.pop();
+assert.strictEqual(applyAll.action, 'web.update.apply');
+assert.strictEqual(applyAll.confirm, true);
+assert.deepStrictEqual(applyAll.args, { target: 'all', confirm_metered: true });
+assert.strictEqual(model.confirmationInfo(applyAll, applyAll.args).kind, 'connection');
+assert.strictEqual(model.confirmationInfo(applyAll, { target: 'rules' }).kind, 'default');
+findButton(updateViewNode, '重试候选').handlers.click();
+assert.deepStrictEqual(opened.pop().args, { target: 'tailscale', force: true, confirm_metered: true });
+findButton(updateViewNode, '回退上一槽').handlers.click();
+assert.deepStrictEqual(opened.pop().args, { target: 'companion' });
+findButton(updateViewNode, '导出实机验收回执').handlers.click();
+assert.strictEqual(opened.pop().action, 'web.update.qualification');
+console.log('web advanced: passed; verdicts, default node view, favorites/recents, auto-select, online update slots, refresh cadence');

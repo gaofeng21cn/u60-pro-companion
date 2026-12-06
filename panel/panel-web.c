@@ -60,7 +60,7 @@ static void job_fail(const char *message){
  snprintf(job.output,sizeof(job.output),"%s",s?s:"{}");free(s);cJSON_Delete(r);job.done=1;job.finished=now_ms();
 }
 static void job_tick(struct uloop_timeout *t){
- (void)t;if(job.done){if(now_ms()-job.finished>=120000){memset(&job,0,sizeof(job));job.fd=-1;}else p_uloop_timeout_set(&tick,1000);return;}
+ (void)t;if(job.done){if(job.delivered||now_ms()-job.finished>=120000){memset(&job,0,sizeof(job));job.fd=-1;}else p_uloop_timeout_set(&tick,1000);return;}
  if(!*job.id)return;
  while(job.fd>=0){ssize_t n=read(job.fd,job.output+job.used,sizeof(job.output)-1-job.used);
   if(n>0){job.used+=(size_t)n;if(job.used>=sizeof(job.output)-1){job_fail("Response too large; refresh state");break;}}
@@ -104,7 +104,7 @@ static int handle(struct ubus_context *ctx,struct ubus_object *obj,struct ubus_r
    out=answer(1,NULL);cJSON_AddStringToObject(out,"id",job.id);
   }
   else if((*job.id&&!job.done)||(job.done&&!job.delivered&&now_ms()-job.finished<120000))out=answer(0,"Another web operation is in progress");
-  else if(!launch(input,session,!strcmp(str(command,"action"),"state")||!strcmp(str(command,"action"),"auth.bypass.state"),!strncmp(str(command,"action"),"web.",4)))out=answer(0,"Unable to start controller");
+  else if(!launch(input,session,!strcmp(str(command,"action"),"state")||!strcmp(str(command,"action"),"auth.bypass.state")||!strcmp(str(command,"action"),"web.update.state")||!strcmp(str(command,"action"),"update.state"),!strncmp(str(command,"action"),"web.",4)||!strncmp(str(command,"action"),"update.",7)))out=answer(0,"Unable to start controller");
   else {out=answer(1,NULL);cJSON_AddStringToObject(out,"id",job.id);}
   cJSON_Delete(command);
  }else {

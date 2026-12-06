@@ -1,0 +1,10 @@
+{
+  "schema": "u60_update_trust_roots.v1",
+  "keys": [
+    {
+      "key_id": "u60-release-root-2026-v1",
+      "algorithm": "ed25519",
+      "public_key": "hd7geCofVnG1boN4HmCpyTyX+aexfGtgzOAut8SF+ZY="
+    }
+  ]
+}

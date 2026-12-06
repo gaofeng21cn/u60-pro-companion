@@ -110,8 +110,69 @@ define(['jquery','u60-web-model'],function($,m){
   clients.forEach(function(c){var saved=(policy.clients||[]).find(function(x){return String(x.mac).toLowerCase()===String(c.mac).toLowerCase();}),current=saved?saved.target:'DIRECT',choices=targets.map(function(t){return {label:t,value:t};});var line=n('div','u60-provider').append(n('div','u60-provider-heading').append(n('strong','',c.hostname&&c.hostname!=='unknown'?c.hostname:c.mac),n('span','u60-badge',c.ip||'IP 未知')),n('p','u60-help',c.mac+' · '+(c.policy==='managed'?'已有策略':'未管理')));line.append(button('设置线路 · '+current,function(){api.open(form('设置 '+c.mac,'web.network.save',{revision:data.revision,udp:!!policy.udp,guard6:!!policy.guard6,selected_mac:c.mac,clients:(policy.clients||[]).filter(function(x){return x.mac!==c.mac;}).concat([{mac:c.mac,target:current}])},[field('target','线路',current,'choice',true,choices)],'按 MAC 保存；随机 MAC 会形成新的终端身份。应用后请重新连接该设备.'));},'u60-small-button'));lb.append(line);});wrap.append(list);
   return wrap;
  }
+ function update(data,api){
+  data=data||{};var wrap=n('div','u60-advanced'),avail=Number(data.available_count)||0,dlBytes=Number(data.download_bytes)||0;
+  var summary=card('在线更新与通道策略'),body=n('div','u60-card-body').appendTo(summary);
+  var title=avail>0?'发现 '+avail+' 项可用更新（约 '+m.bytes(dlBytes,false)+'）':data.snapshot_id?'当前已是通道最新（'+data.snapshot_id+'）':'核验 Ed25519 签名通道清单以检查更新';
+  body.append(n('div','u60-status-head').append(n('strong','u60-status-title',title),n('span','u60-badge',data.channel==='canary'?'Canary 先行通道':'Stable 稳定通道')));
+  if(data.notes)body.append(n('p','u60-help','候选说明：'+data.notes));
+  if(data.metered_blocked&&data.metered_hint)body.append(n('p','u60-help u60-warning',data.metered_hint));
+  if(data.last_check_error)body.append(n('p','u60-help u60-warning','最近检查提示：'+data.last_check_error));
+  var channels=n('div','u60-mode-options').attr({'role':'group','aria-label':'更新通道'});
+  [['stable','稳定通道','经实机验收回执晋升'],['canary','先行通道','提前体验新内核与功能']].forEach(function(x){
+   var current=(data.channel||'stable')===x[0];
+   channels.append(button(x[1]+(current?' · 当前':''),function(){api.open(act('切换至'+x[1],'web.update.config',{channel:x[0]},false));},'u60-mode-option'+(current?' active':'')).attr('aria-pressed',String(current)).prop('disabled',current).append(n('small','',x[2])));
+  });
+  body.append(channels);
+  var policies=n('div','u60-mode-options').attr({'role':'group','aria-label':'蜂窝流量策略'});
+  [['smart','智能省流','蜂窝仅自动更轻量层'],['wifi_only','仅 Wi-Fi 自动','蜂窝不后台下载'],['manual','仅手动确认','仅检查不自动热更']].forEach(function(x){
+   var current=(data.policy||'smart')===x[0];
+   policies.append(button(x[1]+(current?' · 当前':''),function(){api.open(act('流量策略：'+x[1],'web.update.config',{policy:x[0]},false));},'u60-mode-option'+(current?' active':'')).attr('aria-pressed',String(current)).prop('disabled',current).append(n('small','',x[2])));
+  });
+  body.append(policies);
+  var ap=act('一键应用全部更新','web.update.apply',{target:'all',confirm_metered:true},true);
+  ap.reason=(data.metered?'当前为蜂窝计费网络，确认后将下载 ':'预计下载 ')+m.bytes(dlBytes,false)+'，离线校验签名与哈希后原子切换软链，并执行 15 秒健康探针。';
+  var rbAll=act('回退全部可回退槽位','web.update.rollback',{target:'all'},true);
+  rbAll.reason='将具备 previous 槽位的组件原子切回上一稳定版本，不修改订阅、节点与认证配置。';
+  var actions=n('div','u60-inline-actions').append(
+   button('检查通道更新',function(){api.open(act('检查通道更新','web.update.check',{},false));}),
+   button('一键应用更新'+(avail>0?' ('+avail+')':''),function(){api.open(ap);},'u60-primary').prop('disabled',avail<=0),
+   button('设置镜像源',function(){api.open(form('配置边缘镜像与清单源','web.update.config',{},[field('mirror_base','HTTPS 镜像根地址（留空清除）',data.mirror_base||'','text',false),field('manifest_url','自定义签名清单 HTTPS 地址（选填）',data.manifest_url||'','text',false)],'按「边缘镜像 → 本机 Mihomo 代理 → 上游直连 → /data/u60-packages 离线包」顺序自动回退，支持 Range 断点续传。'));}),
+   button('一键回退上一槽',function(){api.open(rbAll);},'u60-secondary').prop('disabled',!data.rollback_ready),
+   button('导出实机验收回执',function(){api.open(act('导出实机验收回执','web.update.qualification',{},false));},'u60-small-button').prop('disabled',!data.qualification_ready)
+  );
+  body.append(actions);
+  var detail=n('details','u60-disclosure').attr('id','u60-update-telemetry').append(n('summary','','查看固件门禁与自愈记录'));
+  detail.append(
+   row('固件与内核门禁',(data.firmware||'未知')+' · '+(data.kernel||'未知')+' · ABI v'+(data.boot_abi||1)),
+   row('当前上网链路',data.metered?'蜂窝计费网络':'Wi-Fi 接力 / 有线 WAN'),
+   row('/data 剩余空间',typeof data.free_bytes==='number'&&data.free_bytes>0?m.bytes(data.free_bytes,false):'未知'),
+   row('最近下载路由',data.last_route_used||'—'),
+   row('最近检查时间',expiry(data.last_checked_at)||'尚未检查'),
+   row('最近热更摘要',data.last_applied_summary||'—'),
+   row('最近回滚记录',data.last_rollback_reason||'无')
+  );
+  body.append(detail);wrap.append(summary);
+  var slots=data.slots||[],slotCard=card('多版本引擎与伴侣槽位 · '+slots.length),sb=n('div','u60-card-body').appendTo(slotCard);
+  if(!slots.length)sb.append(n('p','u60-help','正在读取 /data/u60-runtime 槽位状态…'));
+  slots.forEach(function(s){
+   var statusLabel=({update_available:'可更新',quarantined:'已隔离',up_to_date:'已最新',unchecked:'当前槽'})[s.status]||s.status||'当前槽';
+   var line=n('div','u60-provider').append(
+    n('div','u60-provider-heading').append(n('strong','',s.label||s.id),n('span','u60-badge',(s.plane||'槽位')+' · '+statusLabel)),
+    n('p','u60-help','当前激活：'+(s.current||'未建槽')+(s.previous?' · 上一代：'+s.previous:'')+(s.candidate?' · 通道候选：'+s.candidate+(s.size_bytes?' ('+m.bytes(s.size_bytes,false)+')':''):''))
+   );
+   if(s.quarantined_error)line.append(n('p','u60-help u60-warning','自愈隔离原因：'+s.quarantined_error));
+   var sa=n('div','u60-inline-actions');
+   if(s.updatable){var u=act('热更 '+(s.label||s.id),'web.update.apply',{target:s.id,confirm_metered:true},true);u.reason='仅原子切换 '+(s.label||s.id)+' 槽位并执行健康回读。';sa.append(button('单独热更',function(){api.open(u);},'u60-primary'));}
+   if(s.quarantined_error&&s.candidate){var retry=act('重试候选 '+(s.label||s.id),'web.update.apply',{target:s.id,force:true,confirm_metered:true},true);retry.reason='忽略上次隔离标记，重新安装并运行 15 秒健康探针。';sa.append(button('重试候选',function(){api.open(retry);}));}
+   if(s.rollback_ready){var r=act('回退 '+(s.label||s.id),'web.update.rollback',{target:s.id},true);r.reason='将该组件软链切回上一代版本 '+s.previous+'。';sa.append(button('回退上一槽',function(){api.open(r);}));}
+   if(sa.length)line.append(sa);
+   sb.append(line);
+  });
+  wrap.append(slotCard);return wrap;
+ }
  return {
-  render:function(tab,data,api){return tab==='clash'?clash(data,api):tab==='network'?network(data,api):tailscale(data,api);},
+  render:function(tab,data,api){return tab==='clash'?clash(data,api):tab==='network'?network(data,api):tab==='more'?update(data,api):tailscale(data,api);},
   /* Only the live connection list needs a short refresh interval. */
   intervalFor:function(tab){return tab==='clash'&&subtab==='connections'?5000:tab==='network'?10000:20000;}
  };
