@@ -130,6 +130,7 @@ define(['jquery','u60-web-model'],function($,m){
    policies.append(button(x[1]+(current?' · 当前':''),function(){api.open(act('流量策略：'+x[1],'web.update.config',{policy:x[0]},false));},'u60-mode-option'+(current?' active':'')).attr('aria-pressed',String(current)).prop('disabled',current).append(n('small','',x[2])));
   });
   body.append(policies);
+  var defaultMirror=data.default_mirror_base||'https://dl.medopl.com';
   var ap=act('一键应用全部更新','web.update.apply',{target:'all',confirm_metered:true},true);
   ap.reason=(data.metered?'当前为蜂窝计费网络，确认后将下载 ':'预计下载 ')+m.bytes(dlBytes,false)+'，离线校验签名与哈希后原子切换软链，并执行 15 秒健康探针。';
   var rbAll=act('回退全部可回退槽位','web.update.rollback',{target:'all'},true);
@@ -137,7 +138,8 @@ define(['jquery','u60-web-model'],function($,m){
   var actions=n('div','u60-inline-actions').append(
    button('检查通道更新',function(){api.open(act('检查通道更新','web.update.check',{},false));}),
    button('一键应用更新'+(avail>0?' ('+avail+')':''),function(){api.open(ap);},'u60-primary').prop('disabled',avail<=0),
-   button('设置镜像源',function(){api.open(form('配置边缘镜像与清单源','web.update.config',{},[field('mirror_base','HTTPS 镜像根地址（留空清除）',data.mirror_base||'','text',false),field('manifest_url','自定义签名清单 HTTPS 地址（选填）',data.manifest_url||'','text',false)],'按「边缘镜像 → 本机 Mihomo 代理 → 上游直连 → /data/u60-packages 离线包」顺序自动回退，支持 Range 断点续传。'));}),
+   (data.mirror_base||'')!==defaultMirror?button('一键填入香港边缘镜像',function(){api.open(act('使用 OPL 香港边缘镜像','web.update.config',{mirror_base:defaultMirror},false));}):null,
+   button('设置镜像源',function(){api.open(form('配置边缘镜像与清单源','web.update.config',{},[field('mirror_base','HTTPS 镜像根地址（留空清除，默认 '+defaultMirror+'）',data.mirror_base||'','text',false),field('manifest_url','自定义签名清单 HTTPS 地址（选填）',data.manifest_url||'','text',false)],'默认推荐填写香港边缘节点 '+defaultMirror+'；按「边缘镜像 → 本机 Mihomo 代理 → 上游直连 → /data/u60-packages 离线包」顺序自动回退，支持 Range 断点续传。'));}),
    button('一键回退上一槽',function(){api.open(rbAll);},'u60-secondary').prop('disabled',!data.rollback_ready),
    button('导出实机验收回执',function(){api.open(act('导出实机验收回执','web.update.qualification',{},false));},'u60-small-button').prop('disabled',!data.qualification_ready)
   );

@@ -58,13 +58,43 @@ define(['jquery','service_helper','config/config','u60-web-model','u60-web-advan
  function closeDialog(){if(dialog&&dialog[0].open)dialog[0].close();if(dialog)dialog.empty();if(focusBack&&document.documentElement.contains(focusBack))focusBack.focus();}
  function openDialog(title){closeDialog();focusBack=document.activeElement;dialog.append(node('div','u60-dialog-head').append(node('h3','',title),node('button','u60-close','×').attr({'type':'button','aria-label':'关闭'}).on('click',closeDialog)));dialog[0].showModal();return node('div','u60-dialog-body').appendTo(dialog);}
  function showReport(report){var b=openDialog(report.title||'操作结果');(report.lines||[]).forEach(function(line){b.append(node('p','u60-report-line',line));});b.append(node('button','u60-primary','完成').on('click',closeDialog));}
+ function isCompanionRestartAction(action,args){
+  if(action!=='web.update.apply'&&action!=='web.update.rollback'&&action!=='update.apply'&&action!=='update.rollback')return false;
+  var t=args&&args.target;
+  return !t||t==='all'||t==='companion';
+ }
+ function waitForCompanionReconnect(generation,doneMsg){
+  var delays=[2200,1200,1500,1800,2200,2500,3000,3000,3500,4000],step=0;
+  clearIssue('action');clearIssue('state');clearIssue('advanced.'+tab);
+  setBusy(true);status(doneMsg?doneMsg+' · 伴侣服务正在平滑重启，正在自动重连…':'伴侣服务正在平滑重启，正在自动重连并核对新版本…');
+  function probe(){
+   if(generation!==alive||!present()){setBusy(false);return;}
+   if(step>=delays.length){setBusy(false);status('网页服务仍在重启，请稍后点击刷新核对版本',true,'state');return;}
+   var wait=delays[step++];
+   setTimeout(function(){
+    if(generation!==alive||!present()){setBusy(false);return;}
+    call('state',{}).then(function(result){
+     if(generation!==alive||!present())return;
+     if(!result||result.ok!==true){probe();return;}
+     snapshot=result;cache.snapshot=result;cache.snapshotAt=Date.now();lastRead=cache.snapshotAt;
+     lastInteraction=0;advancedAt={};cache.advancedAt=advancedAt;
+     clearIssue('state');clearIssue('action');clearIssue('advanced.'+tab);
+     setBusy(false);status(doneMsg||'伴侣热更已完成，已自动重连至最新服务');
+     render();loadAdvanced(true);
+    },function(){probe();});
+   },wait);
+  }
+  probe();
+ }
  function execute(item,args){
   if(busy){status('另一个操作正在执行，请稍候',false);return;}
-  closeDialog();setBusy(true);status('正在执行：'+item.label+'…');var generation=alive;
+  closeDialog();setBusy(true);status('正在执行：'+item.label+'…');var generation=alive,restartingCandidate=isCompanionRestartAction(item.action,args),reconnecting=false;
   function perform(){if(generation!==alive||!present())return;if(reading||advancedReading){setTimeout(perform,150);return;}
   call(item.action,args).then(function(result){if(generation!==alive||!present())return;if(!result||result.ok!==true){status(result&&result.message||'操作未确认，请刷新核对',true);return;}
-   clearIssue('action');status(result.message||'操作已完成');if(result.picker)openItem(result.picker,true);else if(result.report)showReport(result.report);
-  },function(error){if(generation===alive)status(error.message||String(error),true);}).always(function(){if(generation!==alive)return;setBusy(false);lastRead=0;lastInteraction=0;advancedAt={};cache.advancedAt=advancedAt;if(present()&&!(dialog&&dialog[0].open))setTimeout(function(){refresh(false);},600);});}
+   clearIssue('action');
+   if((result.restarting_web===true||restartingCandidate)&&!result.picker&&!result.report){reconnecting=true;waitForCompanionReconnect(generation,result.message);return;}
+   status(result.message||'操作已完成');if(result.picker)openItem(result.picker,true);else if(result.report)showReport(result.report);
+  },function(error){if(generation!==alive)return;if(restartingCandidate){reconnecting=true;waitForCompanionReconnect(generation,'');return;}status(error.message||String(error),true);}).always(function(){if(generation!==alive||reconnecting)return;setBusy(false);lastRead=0;lastInteraction=0;advancedAt={};cache.advancedAt=advancedAt;if(present()&&!(dialog&&dialog[0].open))setTimeout(function(){refresh(false);},600);});}
   perform();
  }
  function confirm(item,args){
