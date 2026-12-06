@@ -403,6 +403,63 @@ def test_manifest_builder_and_offline_hot_update(tmp: pathlib.Path, go_bin: str)
     assert chk_aligned['ok'] is True and chk_aligned['available_count'] == 0, chk_aligned
     assert not (sim_data / 'u60-runtime' / 'companion' / 'current').exists()
 
+    # 5. Exercise publish-channel.py unified Canary + candidate.json + local stage sync + qualification-gated Stable promotion.
+    pub_out = tmp / 'publish-out'
+    stage_dir = tmp / 'local-edge-stage'
+    cand_out = pub_archive_dir / 'candidate-from-publisher.json'
+    subprocess.check_call(
+        [
+            'python3',
+            str(ROOT / 'scripts' / 'publish-channel.py'),
+            '--mode', 'canary',
+            '--allow-dirty',
+            '--include-dirty-git-identity',
+            '--go-bin', go_bin,
+            '--version', '0.2.5',
+            '--release-tag', 'v0.2.5-companion',
+            '--notes', 'Automated publish-channel pipeline test',
+            '--build-dir', str(build_dir),
+            '--lpac-bin', str(lpac_bin),
+            '--artifact-sizes-json', str(sizes_json),
+            '--public-archive', str(pub_archive),
+            '--candidate-out', str(cand_out),
+            '--signing-key', str(priv_key),
+            '--trust-roots', str(trust_roots),
+            '--out-dir', str(pub_out),
+            '--local-stage-dir', str(stage_dir),
+        ],
+        stdout=subprocess.DEVNULL,
+    )
+    assert cand_out.is_file()
+    (pub_archive_dir / 'candidate.json').write_text(cand_out.read_text(encoding='utf-8'), encoding='utf-8')
+    assert (stage_dir / 'channels' / 'canary' / 'manifest.json').is_file()
+    assert (stage_dir / 'companion' / '0.2.5' / 'u60-companion-slot-0.2.5-arm64.tar.gz').is_file()
+
+    # Update qualification receipt using the new publisher canary archive SHA256!
+    pub_canary_doc = json.loads((pub_out / 'manifest-canary.json').read_text(encoding='utf-8'))
+    (sim_data / 'u60-packages' / 'manifest-canary.json').write_text(
+        json.dumps({**pub_canary_doc}, indent=2), encoding='utf-8'
+    )
+    subprocess.check_call(
+        [
+            'python3',
+            str(ROOT / 'scripts' / 'publish-channel.py'),
+            '--mode', 'promote',
+            '--go-bin', go_bin,
+            '--canary-manifest', str(pub_out / 'manifest-canary.json'),
+            '--signing-key', str(priv_key),
+            '--trust-roots', str(trust_roots),
+            '--candidate-dir', str(pub_archive_dir),
+            '--qualification', str(qual_path),
+            '--out-dir', str(pub_out),
+            '--local-stage-dir', str(stage_dir),
+        ],
+        stdout=subprocess.DEVNULL,
+    )
+    promoted_stage = json.loads((stage_dir / 'channels' / 'stable' / 'manifest.json').read_text(encoding='utf-8'))
+    assert promoted_stage['payload']['channel'] == 'stable'
+    assert promoted_stage['payload']['promoted_from'] == pub_canary_doc['payload']['snapshot_id']
+
 
 def main() -> None:
     go_bin = resolve_go_bin()
