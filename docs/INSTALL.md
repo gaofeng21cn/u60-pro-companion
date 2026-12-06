@@ -23,7 +23,7 @@ macOS/Linux 使用终端；Windows 可用 Python 3 与 `adb.exe`，Windows 完�
 
 ### 从本仓库源码构建
 
-可下载本仓库 [v0.2.2-companion 安装包](https://github.com/gaofeng21cn/u60-pro-companion/releases/tag/v0.2.2-companion)，下载用户不需要编译器。以下是开发者构建方式。构建依赖 Zig 0.14.1、Go、Python 3、Rust 1.87+ 和 Git，主机测试还需 C 编译器和 Node.js。**请显式使用 Zig 0.14.1**：0.16 会构建失败。
+可前往本仓库 [GitHub Releases](https://github.com/gaofeng21cn/u60-pro-companion/releases) 下载对应版本的公开安装包（用户无需编译器）；设备已安装 `v0.2.5+` 的存量用户可直接通过小屏或网页[在线热更](ONLINE-UPDATE.md)，无需重复下载整包。以下是开发者从源码构建方式。构建依赖 Zig 0.14.1、Go、Python 3、Rust 1.87+ 和 Git，主机测试还需 C 编译器和 Node.js。**请显式使用 Zig 0.14.1**：0.16 / 0.17 会被构建检查拒绝。
 
 ```sh
 rustup target add aarch64-unknown-linux-musl
@@ -36,16 +36,16 @@ python3 scripts/package.py
 
 ### 下载预编译安装包
 
-下载本仓库 Release 附件中的 tar.gz 与 SHA256SUMS.txt，校验后解压。不要下载自动生成的 Source code 作为安装材料；上游 B28 安装包不能用于 B31。
+从本仓库 Releases 下载最新对应标签归档 tar.gz 与 SHA256SUMS.txt，校验后解压。不要下载 GitHub 自动生成的 Source code 作为安装材料；B28 与 B31 安装包不能混用。
 
-源码当前默认打包为 `v0.2.2-companion`，包含 eSIM 管理能力。升级前先停止卡片操作；升级器会在作业运行时保留现有程序。详情见 [ESIM.md](ESIM.md)。
+源码当前默认打包为 `v0.2.6-companion`，包含引擎级多槽位在线热更与 eSIM 管理能力。升级前先停止活跃的 eSIM 卡片操作；升级器会在作业运行时保留现有程序。详情见 [ESIM.md](ESIM.md) 与 [ONLINE-UPDATE.md](ONLINE-UPDATE.md)。
 
 ## 准备（只读设备）
 
-先进入安装包目录。本仓库构建产物位于 `dist/u60-pro-enhanced-<版本>/`（构建后可用 `ls dist/` 查看实际目录名），使用上游 Release 时就是解压出来的同名目录。
+先进入安装包目录。本仓库构建产物位于 `dist/u60-pro-enhanced-<版本>/`（如 `dist/u60-pro-enhanced-v0.2.6-companion/`），使用上游 Release 时就是解压出来的同名目录。
 
 ```sh
-cd dist/u60-pro-enhanced-v0.2.2-companion
+cd dist/u60-pro-enhanced-v0.2.6-companion
 python3 prepare.py
 ```
 
@@ -54,6 +54,8 @@ python3 prepare.py
 ## 检查、安装与启动
 
 ### 已经装过本项目的设备
+
+> 若设备已经运行 `v0.2.5+`（具备 `/data/u60-runtime` 多版本槽位与在线热更器），日常升级优先直接在小屏「设置 → 系统更新」或网页「增强功能 → 工具」通过在线热更完成，通常只需下载约 `4 MiB` 伴侣层，不断热点与代理；仅当需要重装基线或从更早版本切入时才按本节通过 USB 执行原地整包升级。
 
 升级前先在界面关闭 Mac USB 联网，等待原厂模式恢复；升级器会拒绝替换仍挂载的 USB wrapper。升级完成后按需重新开启。
 
