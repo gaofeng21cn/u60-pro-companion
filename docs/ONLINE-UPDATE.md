@@ -49,7 +49,7 @@ Runtime Root: `/data/u60-runtime`
    - 清单外层采用 `u60_signed_channel_manifest.v1`（Schema 见 `packaging/channel-manifest.schema.json`），签名原文固定为域分隔前缀 `"u60-channel-manifest-v1:"` 拼接 `payload` 的规范化 UTF-8 JSON（递归字典序键排序、紧凑分隔符、无 HTML 转义）。
    - 设备端 Go 控制器内置可信公钥（`packaging/update-trust-roots.json`），必须依次通过 **Ed25519 验签 → `payload_sha256` 校验 → 固件型号与内核匹配（B28 / B31）→ `min_boot_abi` 兼容检查 → 单包 SHA-256 校验** 后才允许入槽。
 2. **三路下载回退与断点续传**：
-   - **L1 香港边缘缓存节点（默认首选）**：请求边缘镜像路由 `/u60/channels/{stable,canary}/manifest.json` 及对应镜像载荷，支持 `ETag` / `If-None-Match` 304 零流量轮询与 `.part` 文件 HTTP `Range` 断点续传。
+   - **L1 香港边缘缓存节点（默认首选）**：由统一的声明式回源缓存服务（`dl.medopl.com` / `opl-dl-cache`）按需从 GitHub Release 真源及上游官方源拉取并缓存 `/u60/channels/{stable,canary}/manifest.json`、首方槽位及 L1/L3 载荷，支持 `ETag` / `If-None-Match` 304 零流量轮询与 `.part` 文件 HTTP `Range` 断点续传；香港节点不持有任何静态发布真源。
    - **L2 本机 Mihomo 代理通道**：边缘镜像不可达且本机 Mihomo 核心在线时，自动经本机代理拉取 `fallback_urls`。
    - **L3 上游官方源直连与本地离线包导入**：最终回退直连上游发布源，或从 `/data/u60-packages/` 导入预置离线包。
 3. **原厂只读网页本机合成**：
@@ -67,18 +67,19 @@ Runtime Root: `/data/u60-runtime`
 - **无线实机验收回执导出**：
   - 订阅 `Canary` 通道的测试机在完成在线更新与健康自检后，可直接通过 `update.qualification` 导出不含 IMEI、IP 或配置隐私的 `u60.device-release-qualification.v1` 回执，供 `promote-release.yml` 原子晋升 `Stable` 通道指针。
 
-## 5. 发布、签名与边缘一键同步命令
+## 5. 发布、签名与真源同步命令
 
 ```sh
 # 1. 初始化或轮换离线签名密钥对（私钥保存在仓库外受保护路径，公钥写入 packaging/update-trust-roots.json）
 python3 scripts/build-channel-manifest.py --init-key <PRIVATE_KEY_FILE>
 
-# 2. 一键签发 Canary 清单、导出 candidate.json、同步全量 L1/L2/L3 载荷至香港边缘节点并验签探活
+# 2. 签发 Canary 清单、导出 candidate.json、将清单与首方槽位同步至 GitHub Release 真源并从边缘节点探活（L1/L3 三方引擎由 dl.medopl.com 按需回源）
 python3 scripts/publish-channel.py \
   --mode canary \
   --signing-key <PRIVATE_KEY_FILE> \
   --public-archive dist/u60-pro-enhanced-v0.2.6-companion.tar.gz \
-  --edge-host opl-hub-hk \
+  --github-repo gaofeng21cn/u60-pro-companion \
+  --channel-release-tag u60-channel-assets \
   --verify-base-url https://dl.medopl.com
 
 # 3. 凭 Canary 真机导出的 qualification.json 强绑定核验并一键晋升 Stable 通道上线
@@ -88,8 +89,9 @@ python3 scripts/publish-channel.py \
   --signing-key <PRIVATE_KEY_FILE> \
   --candidate-dir dist \
   --qualification <QUALIFICATION_JSON> \
-  --edge-host opl-hub-hk \
+  --github-repo gaofeng21cn/u60-pro-companion \
+  --channel-release-tag u60-channel-assets \
   --verify-base-url https://dl.medopl.com
 ```
 
-默认香港边缘镜像基址为 `https://dl.medopl.com`（提供 `/u60/channels/{canary,stable}/manifest.json` `ETag`/`304` 轮询与 `/u60/{companion,engines,rules}/...` HTTP `Range` 断点续传）。
+默认香港边缘镜像基址为 `https://dl.medopl.com`（统一 pull-through 回源服务，提供 `/u60/channels/{canary,stable}/manifest.json` `ETag`/`304` 轮询与 `/u60/{companion,engines,rules}/...` HTTP `Range` 断点续传）。
