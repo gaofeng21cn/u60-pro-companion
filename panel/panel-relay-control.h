@@ -1,8 +1,25 @@
 #include "panel-relay-frequency.h"
 /* Screen orchestration only; credentials travel through stdin, never argv. */
 static int relay_enabled(void){return fixture?cJSON_IsTrue(jget(jget(fixture,"relay.status"),"enabled")):access("/data/u60-panel/relay-private/enabled",F_OK)==0;}
+static cJSON *relay_status_idle_fast(void){
+ if(access("/data/u60-panel/relay-private/enabled",F_OK)==0||access("/tmp/u60-wifi-relay/lease-ready",F_OK)==0||access("/sys/class/net/u60sta",F_OK)==0)return NULL;
+ int saved=0,autostart=1;char fallback[24]="cellular",line[512];
+ FILE *f=fopen("/data/u60-panel/relay-private/wpa.conf","r");
+ if(f){while(fgets(line,sizeof(line),f))if(!strncmp(line,"network={",9)){saved=1;break;}fclose(f);}
+ f=fopen("/data/u60-panel/relay-private/fallback","r");
+ if(f){if(fgets(line,sizeof(line),f)){line[strcspn(line,"\r\n")]=0;if(!strcmp(line,"wifi-only"))strcpy(fallback,"wifi-only");}fclose(f);}
+ f=fopen("/data/u60-panel/relay-private/autostart","r");
+ if(f){if(fgets(line,sizeof(line),f)){line[strcspn(line,"\r\n")]=0;if(!strcmp(line,"0"))autostart=0;}fclose(f);}
+ cJSON *r=cJSON_CreateObject();
+ cJSON_AddBoolToObject(r,"ok",1);cJSON_AddBoolToObject(r,"enabled",0);cJSON_AddBoolToObject(r,"active",0);cJSON_AddBoolToObject(r,"saved",saved);
+ cJSON_AddStringToObject(r,"state","OFF");cJSON_AddNumberToObject(r,"frequency",0);cJSON_AddStringToObject(r,"link_state","UNKNOWN");
+ cJSON_AddStringToObject(r,"health","NO_LINK");cJSON_AddNumberToObject(r,"health_age_seconds",-1);cJSON_AddBoolToObject(r,"service_running",0);
+ cJSON_AddStringToObject(r,"fallback",fallback);cJSON_AddNumberToObject(r,"autostart",autostart);cJSON_AddStringToObject(r,"ipv6","cellular_blocked_while_relay");
+ return r;
+}
 static cJSON *relay_run(const char*command,const cJSON*args){
  if(fixture){if(!strcmp(command,"status"))return mock("relay.status");if(!strcmp(command,"scan"))return mock("relay.scan");if(!strcmp(command,"profiles"))return mock("relay.profiles");fixture_write_count++;return reply(!cJSON_IsTrue(jget(fixture,"reject_writes")),"测试中继请求");}
+ if(!strcmp(command,"status")&&!args){cJSON *fast=relay_status_idle_fast();if(fast)return fast;}
  char out[32768];char*body=args?cJSON_PrintUnformatted(args):NULL;
  int binary=!strcmp(command,"connect")||!strcmp(command,"scan")||!strcmp(command,"profiles")||!strncmp(command,"profile-",8);const char*path=binary?"/data/u60-panel/panel-relay":"/data/u60-panel/wifi-relay.sh";char*v[]={(char*)path,(char*)command,NULL};int ok=run_cmd(path,v,body,out,sizeof(out));if(body){memset(body,0,strlen(body));free(body);}
  if(binary||!strcmp(command,"status")){cJSON*r=cJSON_Parse(out);if(ok&&cJSON_IsObject(r))return r;cJSON_Delete(r);return reply(0,"中继操作未确认，请查看当前上游状态");}

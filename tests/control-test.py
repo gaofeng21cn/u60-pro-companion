@@ -215,5 +215,20 @@ with tempfile.TemporaryDirectory(prefix='u60-control-test-') as tmp:
  sleep_item=next(x for sec in s['sections'] if sec['id']=='wifi' for x in sec['items'] if x['id']=='sleep')
  assert sleep_item['value']=='永不休眠' and sleep_item['enabled']
  assert sleep_item['choices'][0]['args']=={'minutes':'-1'}
+ # Online update bridge exposes update and update-slots sections when present.
+ up_fixture={
+  'ok':True,'channel':'stable','policy':'smart','firmware':'B31','kernel':'5.15.194-perf','boot_abi':1,
+  'metered':True,'available_count':2,'download_bytes':4194304,'rollback_ready':True,
+  'snapshot_id':'stable-20261205-0.2.5',
+  'slots':[{'id':'companion','label':'伴侣与网页壳','plane':'L2','current':'0.2.4','previous':'0.2.3','candidate':'0.2.5','updatable':True,'rollback_ready':True,'quarantined_error':''}]
+ }
+ up_state=call('state',patch={'update.status':up_fixture})
+ up_secs={sec['id']:sec for sec in up_state['sections']}
+ assert 'update' in up_secs and 'update-slots' in up_secs and up_secs['update-slots']['parent']=='update'
+ assert up_state['data']['update']['available_count']==2
+ assert call('update.check',{},{'update.status':up_fixture})['ok']
+ assert call('update.apply',{'target':'all','confirm_metered':True},{'update.status':up_fixture})['ok']
+ assert call('update.rollback',{'target':'companion'},{'update.status':up_fixture})['ok']
+ assert not call('update.exec',{},{'update.status':up_fixture})['ok']
  for raw in ['{}','{','[]','{"action":"state"} trailing','x'*16385]:assert not call(raw=raw)['ok']
  print(f'PASS {count} host-only backend cases; sanitized schema fixture generated')

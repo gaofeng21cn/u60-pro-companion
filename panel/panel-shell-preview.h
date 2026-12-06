@@ -493,5 +493,50 @@ static int shell_preview_main(const char*dir){
  /* A new snapshot cannot destroy the open form or its unsaved edits. */
  shell_preview_fixture(&a);sh_open_item(&a,cJSON_GetArrayItem(sh_get(sh_section(&a,"wifi"),"items"),1));shell_hit(&a,SH_FIELD);shell_hit(&a,SH_KEY);assert(!strcmp(a.shell.values[0],"U60-PROa"));cJSON_Delete(a.shell.snapshot);a.shell.snapshot=cJSON_CreateObject();assert(!strcmp(a.shell.values[0],"U60-PROa"));assert(!strcmp(sh_str(a.shell.draft,"label",""),"无线名称与密码"));shell_hit(&a,SH_DONE);shell_hit(&a,SH_FIELD+2);assert(a.shell.modal==5);shell_hit(&a,SH_CHOICE);assert(!strcmp(a.shell.values[2],"2g"));assert(a.shell.modal==4);
  shell_hit(&a,SH_FIELD);memset(a.shell.values[0],'x',SHELL_VALUE_CAP-1);a.shell.values[0][SHELL_VALUE_CAP-1]=0;shell_hit(&a,SH_KEY);assert(strlen(a.shell.values[0])==SHELL_VALUE_CAP-1);strcpy(a.shell.values[0],"中文");shell_hit(&a,SH_DELETE);assert(!strcmp(a.shell.values[0],"中"));shell_hit(&a,SH_DONE);shell_hit(&a,SH_CANCEL);assert(!a.shell.draft);cJSON_Delete(a.shell.snapshot);
- shell_preview_relay_input(&b,dir);shell_preview_management(&b,dir);shell_preview_nav_icons(&b);shell_preview_scroll_gestures(&b,dir);shell_preview_theme_menu(&b,dir);shell_preview_search_tests(&b,dir);shell_preview_reports(&b,dir);shell_preview_schema(&b,dir);free(b.map);puts("PASS: 20 native shell states; nonoverlapping hits; draft isolation; 96-choice search, region aliases, scrolling, refreshed snapshot selection args, cancel/clear, field choice mapping, UTF-8 and buffer bounds");return 0;
+ shell_preview_relay_input(&b,dir);shell_preview_management(&b,dir);shell_preview_nav_icons(&b);shell_preview_scroll_gestures(&b,dir);shell_preview_theme_menu(&b,dir);shell_preview_search_tests(&b,dir);shell_preview_reports(&b,dir);shell_preview_schema(&b,dir);
+ /* Verify bit-exact sh_surface corner AA, update badge/slots, swipe gestures, and busy hit shielding. */
+ {
+  uint16_t *ref_px=calloc(320*480,2),*opt_px=calloc(320*480,2);assert(ref_px&&opt_px);
+  struct drm_buf ob={.pitch=640,.size=320*480*2,.map=opt_px};
+  int saved_theme=sh_theme;sh_theme=3;draw_clip_top=0;draw_clip_bottom=H;
+  const int rects[][5]={{16,80,304,204,12},{16,300,304,397,15},{12,377,104,423,10},{20,20,36,36,8},{40,40,48,48,2},{60,60,80,80,1},{90,90,120,110,0}};
+  for(size_t ri=0;ri<sizeof(rects)/sizeof(rects[0]);ri++){
+   for(int p=0;p<320*480;p++)ref_px[p]=opt_px[p]=(uint16_t)((p*37)&0xffff);
+   int x0=rects[ri][0],y0=rects[ri][1],x1=rects[ri][2],y1=rects[ri][3],r=rects[ri][4];uint16_t c=SH_CARD;
+   sh_surface(&ob,x0,y0,x1,y1,r,c);
+   for(int y=y0-1;y<y1+1;y++){if(y<0||y>=480)continue;for(int x=x0-1;x<x1+1;x++){if(x<0||x>=320)continue;int cov=sh_aa_coverage(sh_round_distance(x+.5f,y+.5f,x0,y0,x1,y1,r));if(cov)ref_px[y*320+x]=sh_mix(ref_px[y*320+x],c,cov);}}
+   assert(memcmp(ref_px,opt_px,320*480*2)==0);
+  }
+  free(ref_px);free(opt_px);
+
+  struct app pa;shell_preview_fixture(&pa);sh_theme=3;
+  cJSON*d=sh_get(pa.shell.snapshot,"data");
+  cJSON_AddItemToObject(d,"update",cJSON_Parse("{\"ok\":true,\"available_count\":2,\"rollback_ready\":true}"));
+  cJSON_AddItemToArray(sh_get(pa.shell.snapshot,"sections"),cJSON_Parse("{\"id\":\"update\",\"title\":\"系统更新\",\"items\":[{\"id\":\"update.check\",\"label\":\"检查通道更新\",\"value\":\"发现 2 项更新 · 4.2 MiB\",\"type\":\"action\",\"action\":\"update.check\",\"enabled\":true},{\"id\":\"update.slots\",\"label\":\"引擎槽与回滚\",\"value\":\"5 个槽位 · 可一键回退\",\"type\":\"navigation\",\"section\":\"update-slots\",\"enabled\":true}]}"));
+  cJSON_AddItemToArray(sh_get(pa.shell.snapshot,"sections"),cJSON_Parse("{\"id\":\"update-slots\",\"title\":\"引擎槽与回滚\",\"parent\":\"update\",\"items\":[{\"id\":\"companion\",\"label\":\"伴侣主程序与网页\",\"value\":\"0.2.4 → 0.2.5\",\"type\":\"report\",\"detail\":\"当前 0.2.4\",\"enabled\":true}]}"));
+  panel_menu_layout(pa.shell.snapshot);
+  /* Nav badge dot stays crisp while preserving all 5 nav icon ink assertions. */
+  pa.shell.tab=4;pa.shell.subpage=0;shell_render(&b,&pa);shell_preview_hits(&pa);
+  assert(b.map[440*320+302]==SH_CYAN);
+  /* Horizontal swipe left/right turns Settings pages cleanly. */
+  assert(pa.shell.menu_page==0);
+  shell_pointer(&pa,240,220,1,0);shell_pointer(&pa,150,222,1,0);shell_pointer(&pa,150,222,0,1);
+  assert(pa.shell.menu_page==SH_PAGE_OFFSET);shell_render(&b,&pa);
+  shell_pointer(&pa,120,220,1,0);shell_pointer(&pa,210,218,1,0);shell_pointer(&pa,210,218,0,1);
+  assert(pa.shell.menu_page==0);shell_render(&b,&pa);
+  /* Open update -> update-slots, then left-edge swipe back twice! */
+  shell_hit(&pa,SH_SECTION+11);assert(pa.shell.subpage&&!strcmp(pa.shell.section,"update"));shell_render(&b,&pa);shell_preview_hits(&pa);shell_preview_write(&b,dir,700);
+  shell_hit(&pa,SH_ITEM+1);assert(pa.shell.subpage&&!strcmp(pa.shell.section,"update-slots"));shell_render(&b,&pa);shell_preview_hits(&pa);shell_preview_write(&b,dir,701);
+  shell_pointer(&pa,12,220,1,0);shell_pointer(&pa,92,224,1,0);shell_pointer(&pa,92,224,0,1);
+  assert(pa.shell.subpage&&!strcmp(pa.shell.section,"update"));shell_render(&b,&pa);
+  shell_pointer(&pa,10,220,1,0);shell_pointer(&pa,88,216,1,0);shell_pointer(&pa,88,216,0,1);
+  assert(!pa.shell.subpage&&pa.shell.tab==4);
+  /* Busy overlay shields covered hits in y=325..422 while preserving bottom nav. */
+  pa.shell.busy=1;snprintf(pa.shell.status,sizeof(pa.shell.status),"正在核验通道签名清单…");
+  shell_render(&b,&pa);shell_preview_hits(&pa);shell_preview_write(&b,dir,702);
+  for(int hi=0;hi<pa.nhits;hi++){int ov=pa.hits[hi].x0<308&&pa.hits[hi].x1>12&&pa.hits[hi].y0<422&&pa.hits[hi].y1>325;assert(!ov);}
+  sh_theme=saved_theme;cJSON_Delete(pa.shell.snapshot);
+  puts("PASS: bit-exact sh_surface corner AA, 12-tile settings & update badge, horizontal page swipe, left-edge back gesture, and busy hit-shielding");
+ }
+ free(b.map);puts("PASS: 20 native shell states; nonoverlapping hits; draft isolation; 96-choice search, region aliases, scrolling, refreshed snapshot selection args, cancel/clear, field choice mapping, UTF-8 and buffer bounds");return 0;
 }

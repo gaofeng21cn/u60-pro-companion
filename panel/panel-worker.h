@@ -17,7 +17,7 @@ static int worker_start(const cJSON *request,int action) {
  close(in[0]);close(out[1]);size_t n=strlen(wire),at=0;
  while(at<n){ssize_t w=write(in[1],wire+at,n-at);if(w<0&&errno==EINTR)continue;if(w<=0)break;at+=(size_t)w;}
  memset(wire,0,n);free(wire);close(in[1]);fcntl(out[0],F_SETFL,O_NONBLOCK);
- pw.pid=p;pw.fd=out[0];pw.action=action;pw.started=now_ms();const cJSON*cv=cJSON_GetObjectItemCaseSensitive(request,"action");const char*command=cJSON_IsString(cv)?cv->valuestring:"";pw.timeout=action&&!strncmp(command,"wifi.relay.",11)?220000:action&&(!strcmp(command,"wifi.power")||!strcmp(command,"wifi.ap"))?105000:action&&!strcmp(command,"network.tailscale_mode")?75000:action&&!strcmp(command,"diag.network")?60000:45000;pw.buf=malloc(WORKER_CAP+1);pw.used=0;
+ pw.pid=p;pw.fd=out[0];pw.action=action;pw.started=now_ms();const cJSON*cv=cJSON_GetObjectItemCaseSensitive(request,"action");const char*command=cJSON_IsString(cv)?cv->valuestring:"";pw.timeout=action&&!strncmp(command,"wifi.relay.",11)?220000:action&&(!strncmp(command,"update.",7)||!strncmp(command,"web.update.",11))?190000:action&&(!strcmp(command,"wifi.power")||!strcmp(command,"wifi.ap"))?105000:action&&!strcmp(command,"network.tailscale_mode")?75000:action&&!strcmp(command,"diag.network")?60000:45000;pw.buf=malloc(WORKER_CAP+1);pw.used=0;
  if(!pw.buf||at<n){worker_clear(1);return 0;}return 1;
 }
 static void live_num(cJSON *o,const char*k,double value){cJSON_DeleteItemFromObjectCaseSensitive(o,k);cJSON_AddNumberToObject(o,k,value);}
@@ -55,7 +55,7 @@ static void shell_dispatch(struct app *a,const char *action,cJSON *args){
  }
  if(pw.pid&&!pw.action)worker_clear(1);
  cJSON *r=cJSON_CreateObject();cJSON_AddStringToObject(r,"action",action);cJSON_AddItemToObject(r,"args",args?cJSON_Duplicate(args,1):cJSON_CreateObject());
- if(worker_start(r,1)){a->shell.busy=1;snprintf(a->shell.status,sizeof(a->shell.status),"%s",!strcmp(action,"wifi.relay.scan")?"正在扫描附近网络，请稍候…":!strcmp(action,"wifi.relay.connect")?"正在连接；热点恢复可能需要约一分钟…":"正在应用，请稍候…");}else snprintf(a->shell.status,sizeof(a->shell.status),"无法启动控制服务");a->shell.status_until=now_ms()+8000;cJSON_Delete(r);
+ if(worker_start(r,1)){a->shell.busy=1;snprintf(a->shell.status,sizeof(a->shell.status),"%s",!strcmp(action,"wifi.relay.scan")?"正在扫描附近网络，请稍候…":!strcmp(action,"wifi.relay.connect")?"正在连接；热点恢复可能需要约一分钟…":!strcmp(action,"update.check")?"正在核验通道签名清单…":!strcmp(action,"update.apply")?"正在下载校验并切换引擎槽…":"正在应用，请稍候…");}else snprintf(a->shell.status,sizeof(a->shell.status),"无法启动控制服务");a->shell.status_until=now_ms()+8000;cJSON_Delete(r);
 }
 static void shell_factory(struct app *a){(void)a;g_stop=1;}
 static void shell_power(struct app *a,int reboot){cJSON *args=cJSON_CreateObject();cJSON_AddBoolToObject(args,"reboot",reboot);shell_dispatch(a,"system.power",args);cJSON_Delete(args);}

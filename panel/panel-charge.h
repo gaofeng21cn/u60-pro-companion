@@ -98,9 +98,14 @@ static int charge_verified(void) {
  int fcc=!strcmp(jstr(j,"backend"),"fcc-zero");if(*jstr(j,"backend")&&!fcc)ok=0;
  if(fcc&&(!charge_fcc_restore()||!cJSON_IsTrue(jget(j,"usb_input_retained"))))ok=0;
  const char *paths[]={"/etc/openwrt_release","/usr/bin/zte_ubus_bsp_pm","/proc/sys/kernel/osrelease"},*keys[]={"firmware_sha256","bsp_sha256","kernel_sha256"};
- for(int n=0;n<(fcc?3:2)&&ok;n++) {const char *want=jstr(j,keys[n]);if(!charge_sha_valid(want)){ok=0;break;}char out[256];
-  char *av[]={"sha256sum",(char *)paths[n],NULL};const char *sha=access("/usr/bin/sha256sum",X_OK)==0?"/usr/bin/sha256sum":"/bin/sha256sum";
-  ok=CHARGE_RUN(sha,av,NULL,out,sizeof(out))&&!strncmp(out,want,64)&&(out[64]==' '||out[64]=='\t');}
+ for(int n=0;n<(fcc?3:2)&&ok;n++) {const char *want=jstr(j,keys[n]);if(!charge_sha_valid(want)){ok=0;break;}
+#ifdef CHARGE_HASH_FILE
+  char digest[65];ok=CHARGE_HASH_FILE(paths[n],digest)&&!strcmp(digest,want);
+#else
+  char out[256];char *av[]={"sha256sum",(char *)paths[n],NULL};const char *sha=access("/usr/bin/sha256sum",X_OK)==0?"/usr/bin/sha256sum":"/bin/sha256sum";
+  ok=CHARGE_RUN(sha,av,NULL,out,sizeof(out))&&!strncmp(out,want,64)&&(out[64]==' '||out[64]=='\t');
+#endif
+ }
  cJSON_Delete(j);return ok;
 }
 static int charge_sys_number(const char *path,int low,int high,double *out) {
