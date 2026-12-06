@@ -36,8 +36,10 @@ owned() {
   [ "$candidate_name" = tailscaled ] || return 1
  fi
  link=$(readlink "$PROC/$1/exe" 2>/dev/null)
- if [ "$link" != "$BIN" ];then
-  [ "$link" = "$BIN (deleted)" ] || return 1
+ bin_real=$(readlink -f "$BIN" 2>/dev/null || true)
+ [ -n "$bin_real" ] || bin_real="$BIN"
+ if [ "$link" != "$BIN" ] && [ "$link" != "$bin_real" ];then
+  [ "$link" = "$BIN (deleted)" ] || [ "$link" = "$bin_real (deleted)" ] || return 1
   # Exact-byte comparison avoids hashing both large binaries repeatedly.
   cmp -s "$PROC/$1/exe" "$BIN" || return 1
  fi
