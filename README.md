@@ -6,11 +6,21 @@
   </picture>
 </p>
 
-# U60 Pro Companion
+<p align="center"><a href="./README.en.md">English</a> | <strong>中文</strong></p>
+
+<h1 align="center">U60 Pro Companion</h1>
 
 **U60 Pro Companion** 是专为中兴 U60 Pro（MU5250 国行 B28 / B31）打造的**免刷机伴侣系统**——不改动原厂只读分区、保留原厂网页与 ADB 入口，同时把原厂质感的 320×480 小屏控制中心、融合原厂后台的增强网页、Clash/Mihomo 代理、Tailscale 组网、双频 Wi-Fi 接力、eSIM 管理、Mac USB 免驱联网以及**签名的多版本槽位在线热更**整合成一套完整的随身路由体验。
 
 > 当前源码与在线通道版本：**`v0.2.6-companion`**（详见 [发行页](https://github.com/gaofeng21cn/u60-pro-companion/releases) 与 [更新记录](docs/CHANGELOG.md)）。本项目在多个开源项目基础上独立演进与维护，安装包、文档与设备端控制器由本仓库统一构建与签发。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/u60-pro-companion-overview-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/u60-pro-companion-overview.png" />
+    <img src="assets/branding/u60-pro-companion-overview.png" alt="U60 Pro Companion 免刷机随身路由伴侣架构总览" width="100%" />
+  </picture>
+</p>
 
 ---
 
