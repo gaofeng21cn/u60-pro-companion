@@ -77,7 +77,7 @@ python3 scripts/build-channel-manifest.py --init-key <PRIVATE_KEY_FILE>
 python3 scripts/publish-channel.py \
   --mode canary \
   --signing-key <PRIVATE_KEY_FILE> \
-  --public-archive dist/u60-pro-enhanced-v0.2.6-companion.tar.gz \
+  --public-archive dist/u60-pro-enhanced-v0.2.6.tar.gz \
   --github-repo gaofeng21cn/u60-pro-companion \
   --channel-release-tag u60-channel-assets \
   --verify-base-url https://dl.medopl.com

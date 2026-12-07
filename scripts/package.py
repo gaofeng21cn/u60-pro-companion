@@ -4,10 +4,10 @@ import argparse,gzip,hashlib,importlib.util,json,pathlib,re,shutil,subprocess,ta
 R=pathlib.Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('prepare',R/'scripts/prepare.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--version',default='v'+json.loads((R/'product-version.json').read_text())['version']+'-companion')
+parser.add_argument('--version',default='v'+json.loads((R/'product-version.json').read_text())['version'])
 args=parser.parse_args()
 VERSION=args.version
-if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+',VERSION):raise SystemExit('Invalid package version')
+if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9-]+)?',VERSION):raise SystemExit('Invalid package version')
 out=R/'dist'/('u60-pro-enhanced-'+VERSION)
 if out.exists():raise SystemExit('Release directory exists; inspect it before rebuilding')
 out.mkdir(parents=True)

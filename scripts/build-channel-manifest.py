@@ -219,7 +219,7 @@ def main() -> int:
     p.add_argument('--promote-from', type=pathlib.Path, help='Promote a verified canary manifest to stable')
     p.add_argument('--channel', choices=('stable', 'canary'), default='canary')
     p.add_argument('--version', help='Companion semantic version (defaults to product-version.json)')
-    p.add_argument('--release-tag', help='Release tag (defaults to v<version>-companion)')
+    p.add_argument('--release-tag', help='Release tag (defaults to v<version>)')
     p.add_argument('--notes', default='', help='Release notes summary for UI')
     p.add_argument('--build-dir', type=pathlib.Path, default=ROOT / 'build')
     p.add_argument('--lpac-bin', type=pathlib.Path, default=ROOT / 'build' / 'lpac' / 'lpac')
@@ -321,7 +321,7 @@ def main() -> int:
         return 0
 
     prod_ver = args.version or json.loads((ROOT / 'product-version.json').read_text(encoding='utf-8'))['version']
-    release_tag = args.release_tag or f'v{prod_ver}-companion'
+    release_tag = args.release_tag or f'v{prod_ver}'
     comp_rel_path = f'/u60/companion/{prod_ver}/u60-companion-slot-{prod_ver}-arm64.tar.gz'
     comp_out = out_dir / comp_rel_path.removeprefix('/u60/')
     comp_size, comp_sha = build_companion_slot_archive(args.build_dir, prod_ver, comp_out, args.trust_roots)

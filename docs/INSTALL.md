@@ -38,14 +38,14 @@ python3 scripts/package.py
 
 从本仓库 Releases 下载最新对应标签归档 tar.gz 与 SHA256SUMS.txt，校验后解压。不要下载 GitHub 自动生成的 Source code 作为安装材料；B28 与 B31 安装包不能混用。
 
-源码当前默认打包为 `v0.2.6-companion`，包含引擎级多槽位在线热更与 eSIM 管理能力。升级前先停止活跃的 eSIM 卡片操作；升级器会在作业运行时保留现有程序。详情见 [ESIM.md](ESIM.md) 与 [ONLINE-UPDATE.md](ONLINE-UPDATE.md)。
+源码当前默认打包为 `v0.2.6`，包含引擎级多槽位在线热更与 eSIM 管理能力。升级前先停止活跃的 eSIM 卡片操作；升级器会在作业运行时保留现有程序。详情见 [ESIM.md](ESIM.md) 与 [ONLINE-UPDATE.md](ONLINE-UPDATE.md)。
 
 ## 准备（只读设备）
 
-先进入安装包目录。本仓库构建产物位于 `dist/u60-pro-enhanced-<版本>/`（如 `dist/u60-pro-enhanced-v0.2.6-companion/`），使用上游 Release 时就是解压出来的同名目录。
+先进入安装包目录。本仓库构建产物位于 `dist/u60-pro-enhanced-<版本>/`（如 `dist/u60-pro-enhanced-v0.2.6/`），下载 GitHub Release 时进入解压后的目录。`v0.2.6` 的两个归档均解压为 `u60-pro-enhanced-v0.2.6-companion/`。
 
 ```sh
-cd dist/u60-pro-enhanced-v0.2.6-companion
+cd dist/u60-pro-enhanced-v0.2.6
 python3 prepare.py
 ```
 

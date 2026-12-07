@@ -12,7 +12,7 @@
 
 **U60 Pro Companion** 是专为中兴 U60 Pro（MU5250 国行 B28 / B31）打造的**免刷机伴侣系统**——不改动原厂只读分区、保留原厂网页与 ADB 入口，同时把原厂质感的 320×480 小屏控制中心、融合原厂后台的增强网页、Clash/Mihomo 代理、Tailscale 组网、双频 Wi-Fi 接力、eSIM 管理、Mac USB 免驱联网以及**签名的多版本槽位在线热更**整合成一套完整的随身路由体验。
 
-> 当前源码与在线通道版本：**`v0.2.6-companion`**（详见 [发行页](https://github.com/gaofeng21cn/u60-pro-companion/releases) 与 [更新记录](docs/CHANGELOG.md)）。本项目在多个开源项目基础上独立演进与维护，安装包、文档与设备端控制器由本仓库统一构建与签发。
+> 当前源码与在线通道版本：**`v0.2.6`**（详见 [发行页](https://github.com/gaofeng21cn/u60-pro-companion/releases) 与 [更新记录](docs/CHANGELOG.md)）。本项目在多个开源项目基础上独立演进与维护，安装包、文档与设备端控制器由本仓库统一构建与签发。
 
 <p align="center">
   <picture>
@@ -73,12 +73,13 @@
    - 确认当前固件为受支持的国行 B28 或 B31（参见下表）。
 2. **获取发布归档或从源码构建**：
    - 方式 A：前往 [GitHub Releases](https://github.com/gaofeng21cn/u60-pro-companion/releases) 下载对应版本的完整归档 `.tar.gz` 与 `SHA256SUMS.txt` 并校验解压。
-   - 方式 B：也可以直接让你的 Agent 阅读 [安装说明](docs/INSTALL.md) 协助准备；或按下方「从源码构建」在本地生成 `dist/u60-pro-enhanced-v0.2.6-companion/`。
+   - 方式 B：也可以直接让你的 Agent 阅读 [安装说明](docs/INSTALL.md) 协助准备；或按下方「从源码构建」在本地生成 `dist/u60-pro-enhanced-v0.2.6/`。
+   - GitHub Releases 上 `v0.2.6` 的两个归档解压后均得到 `u60-pro-enhanced-v0.2.6-companion/`。
 3. **生成本机专属安装目录并部署**：
 
 ```sh
 # 1. 进入解压或构建后的发布目录，生成绑定当前设备的私有目录 u60-prepared-private
-cd u60-pro-enhanced-v0.2.6-companion
+cd u60-pro-enhanced-v0.2.6-companion  # 如从当前源码构建，进入 dist/u60-pro-enhanced-v0.2.6
 adb devices
 # 若设备此前已挂载过增强网页，请先执行一次：adb shell '/etc/init.d/u60-web stop'
 python3 prepare.py
@@ -147,7 +148,7 @@ sh scripts/test.sh
 python3 scripts/package.py
 ```
 
-默认生成完整发行包 `dist/u60-pro-enhanced-v0.2.6-companion/` 及同名 `.tar.gz`。维护者可通过 [scripts/publish-channel.py](scripts/publish-channel.py) 配合仓库外受保护的 Ed25519 私钥，一键完成 Canary 签名发布至 GitHub Release、真机回执校验（[scripts/verify-release-qualification.py](scripts/verify-release-qualification.py)）与 `Stable` 通道晋升，详见 [自动候选与正式发布](docs/RELEASE.md) 与 [在线更新规范](docs/ONLINE-UPDATE.md)。
+默认生成完整发行包 `dist/u60-pro-enhanced-v0.2.6/` 及同名 `.tar.gz`。维护者可通过 [scripts/publish-channel.py](scripts/publish-channel.py) 配合仓库外受保护的 Ed25519 私钥，一键完成 Canary 签名发布至 GitHub Release、真机回执校验（[scripts/verify-release-qualification.py](scripts/verify-release-qualification.py)）与 `Stable` 通道晋升，详见 [自动候选与正式发布](docs/RELEASE.md) 与 [在线更新规范](docs/ONLINE-UPDATE.md)。
 
 ---
 

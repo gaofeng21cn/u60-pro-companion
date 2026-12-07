@@ -22,7 +22,7 @@ def verify(candidate, qualification, directory):
             raise ValueError('Invalid candidate identity')
         if qualification[key] != candidate[key]:
             raise ValueError('Device qualification selects different bytes')
-    if not re.fullmatch(r'u60-pro-enhanced-v[0-9]+\.[0-9]+\.[0-9]+-companion\.tar\.gz', candidate['archive']):
+    if not re.fullmatch(r'u60-pro-enhanced-v[0-9]+\.[0-9]+\.[0-9]+(?:-companion)?\.tar\.gz', candidate['archive']):
         raise ValueError('Invalid archive name')
     if candidate['archive'] != 'u60-pro-enhanced-' + candidate['tag'] + '.tar.gz':
         raise ValueError('Candidate tag and archive disagree')

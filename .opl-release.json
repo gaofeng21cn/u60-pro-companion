@@ -6,7 +6,6 @@
   "schedule": "daily_patch",
   "trigger": "tag",
   "tag_prefix": "v",
-  "tag_suffix": "-companion",
   "delivery_paths": [
     "panel",
     "web",

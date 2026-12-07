@@ -12,7 +12,7 @@
 
 **U60 Pro Companion** is a **no-flash companion system** for the ZTE U60 Pro 5G Pocket Router (`MU5250` China Mainland firmware `B28` / `B31`). Running strictly inside the writable `/data` partition without modifying read-only `/rom`, it unites a native `320x480` touchscreen control center, a stock-merged `192.168.0.1` web console, Clash/Mihomo routing, Tailscale mesh networking, dual-band Wi-Fi WISP relay, pluggable eSIM management, driverless Mac USB tethering, and **Ed25519-signed 4-layer hot updates**.
 
-> Current source & online channel release: **`v0.2.6-companion`** ([GitHub Releases](https://github.com/gaofeng21cn/u60-pro-companion/releases) · [Changelog](docs/CHANGELOG.md)).
+> Current source & online channel release: **`v0.2.6`** ([GitHub Releases](https://github.com/gaofeng21cn/u60-pro-companion/releases) · [Changelog](docs/CHANGELOG.md)).
 
 <p align="center">
   <picture>
@@ -47,7 +47,7 @@
 
 ```sh
 # 1. Connect U60 Pro over USB with root ADB enabled and prepare device-bound private bundle
-cd u60-pro-enhanced-v0.2.6-companion
+cd u60-pro-enhanced-v0.2.6-companion  # Both v0.2.6 release archives extract here
 adb devices
 python3 prepare.py
 

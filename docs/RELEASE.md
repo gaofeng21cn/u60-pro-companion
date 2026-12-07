@@ -1,7 +1,7 @@
 # 自动候选与正式发布
 
 `product-version.json` 维护产品版本。OPL 统一每日产品任务根据主线交付变化准备
-版本，经 PR/CI 合入后创建 annotated `vX.Y.Z-companion` tag。纯文档变化跳过。
+版本，经 PR/CI 合入后创建 annotated `vX.Y.Z` tag（历史 `vX.Y.Z-companion` 标签保持向后兼容可读）。纯文档变化跳过。
 
 `ci.yml` 运行主机回归；`release.yml` 使用固定 Zig 与 Rust 工具链构建 ARM64
 程序，并通过原有打包器生成归档。归档压缩头与成员时间固定，保留原文件权限和

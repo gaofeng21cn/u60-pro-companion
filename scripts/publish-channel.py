@@ -15,7 +15,7 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_CHANNEL_RELEASE_TAG = 'u60-channel-assets'
-COMPANION_TAG_PATTERN = re.compile(r'^v[0-9].*-companion$')
+COMPANION_TAG_PATTERN = re.compile(r'^v[0-9]+\.[0-9]+\.[0-9]+(?:-companion)?$')
 
 
 def sha256_file(path: pathlib.Path) -> str:
@@ -81,7 +81,7 @@ def publish_github_release(
     uploads: list[tuple[str, pathlib.Path, str]],
 ) -> None:
     if not release_tag or COMPANION_TAG_PATTERN.match(release_tag):
-        raise ValueError(f'Invalid channel asset release tag {release_tag!r}; must not match v*-companion')
+        raise ValueError(f'Invalid channel asset release tag {release_tag!r}; must not match product SemVer tag')
 
     with tempfile.TemporaryDirectory(prefix='u60-gh-release-assets-') as td:
         stage = pathlib.Path(td)
@@ -95,7 +95,7 @@ def publish_github_release(
             staged_files.append(str(dst))
 
         view = subprocess.run(
-            ['gh', 'release', 'view', release_tag, '--repo', github_repo, '--json', 'tagName'],
+            ['gh', 'release', 'view', release_tag, '--repo', github_repo, '--json', 'tagName,isPrerelease'],
             capture_output=True,
             text=True,
             check=False,
@@ -106,11 +106,20 @@ def publish_github_release(
                     'gh', 'release', 'create', release_tag,
                     '--repo', github_repo,
                     '--target', 'main',
+                    '--prerelease',
+                    '--latest=false',
                     '--title', 'U60 Pro Companion Channel Assets',
                     '--notes', 'Rolling channel manifests and first-party slot archives consumed by dl.medopl.com pull-through mirror.',
                 ],
                 check=True,
             )
+        else:
+            meta = json.loads(view.stdout or '{}')
+            if not meta.get('isPrerelease'):
+                subprocess.run(
+                    ['gh', 'release', 'edit', release_tag, '--repo', github_repo, '--prerelease', '--latest=false'],
+                    check=True,
+                )
         subprocess.run(
             ['gh', 'release', 'upload', release_tag, '--repo', github_repo, '--clobber', *staged_files],
             check=True,

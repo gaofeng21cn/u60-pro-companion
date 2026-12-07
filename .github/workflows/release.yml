@@ -1,7 +1,7 @@
 name: Build U60 Release Candidate
 on:
   push:
-    tags: ['v*-companion']
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
 permissions:
   contents: read
 concurrency:
@@ -33,7 +33,8 @@ jobs:
           test "$(git cat-file -t "$GITHUB_REF_NAME")" = tag
           python3 - <<'PY'
           import json, os
-          assert os.environ['GITHUB_REF_NAME'] == 'v' + json.load(open('product-version.json'))['version'] + '-companion'
+          ver = json.load(open('product-version.json'))['version']
+          assert os.environ['GITHUB_REF_NAME'] in ('v' + ver, 'v' + ver + '-companion')
           PY
       - name: Prepare pinned Zig and Rust cross toolchains
         run: |
@@ -45,7 +46,7 @@ jobs:
           rustup toolchain install 1.92.0 --profile minimal --target aarch64-unknown-linux-musl
           rustup default 1.92.0
       - name: Build and package the public source
-        run: sh scripts/build.sh && python3 scripts/package.py
+        run: sh scripts/build.sh && python3 scripts/package.py --version "$GITHUB_REF_NAME"
       - name: Freeze source and archive identity
         run: |
           python3 - <<'PY'

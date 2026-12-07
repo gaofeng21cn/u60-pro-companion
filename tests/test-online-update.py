@@ -491,6 +491,9 @@ def test_manifest_builder_and_offline_hot_update(tmp: pathlib.Path, go_bin: str)
         'args = sys.argv[1:]\n'
         'with open(os.environ["MOCK_GH_LOG"], "a", encoding="utf-8") as f:\n'
         '    f.write(" ".join(args) + "\\n")\n'
+        'if args[:2] == ["release", "view"]:\n'
+        '    print("{\\"tagName\\":\\"u60-channel-assets\\",\\"isPrerelease\\":false}")\n'
+        '    sys.exit(0)\n'
         'if len(args) >= 2 and args[0] == "release" and args[1] == "upload":\n'
         '    out = pathlib.Path(os.environ["MOCK_GH_UPLOAD_DIR"])\n'
         '    for item in args[3:]:\n'
@@ -517,7 +520,6 @@ def test_manifest_builder_and_offline_hot_update(tmp: pathlib.Path, go_bin: str)
             '--include-dirty-git-identity',
             '--go-bin', go_bin,
             '--version', '0.2.5',
-            '--release-tag', 'v0.2.5-companion',
             '--build-dir', str(build_dir),
             '--lpac-bin', str(lpac_bin),
             '--artifact-sizes-json', str(sizes_json),
@@ -543,6 +545,12 @@ def test_manifest_builder_and_offline_hot_update(tmp: pathlib.Path, go_bin: str)
     assert uploaded_manifest['payload']['engines']['lpac']['fallback_urls'] == [
         'https://github.com/gaofeng21cn/u60-pro-companion/releases/download/u60-channel-assets/lpac-slot-c2fcf5e4-arm64.tar.gz'
     ], uploaded_manifest['payload']['engines']['lpac']
+    assert uploaded_manifest['payload']['companion']['release_tag'] == 'v0.2.5'
+    gh_calls = gh_log.read_text(encoding='utf-8').splitlines()
+    assert (
+        'release edit u60-channel-assets --repo gaofeng21cn/u60-pro-companion '
+        '--prerelease --latest=false'
+    ) in gh_calls, gh_calls
 
 
 def main() -> None:
