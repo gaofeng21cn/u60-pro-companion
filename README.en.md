@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/u60-pro-companion-logo-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/u60-pro-companion-logo.png" />
-    <img src="assets/branding/u60-pro-companion-logo.png" alt="U60 Pro Companion logo" width="132" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/u60-pro-companion-logo-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/u60-pro-companion-logo.webp" />
+    <img src="assets/branding/u60-pro-companion-logo.webp" alt="U60 Pro Companion logo" width="132" decoding="async" />
   </picture>
 </p>
 
@@ -16,9 +16,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/u60-pro-companion-overview-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/u60-pro-companion-overview.png" />
-    <img src="assets/branding/u60-pro-companion-overview.png" alt="U60 Pro Companion architecture overview" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/u60-pro-companion-overview-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/u60-pro-companion-overview.webp" />
+    <img src="assets/branding/u60-pro-companion-overview.webp" alt="U60 Pro Companion architecture overview" width="100%" decoding="async" loading="lazy" />
   </picture>
 </p>
 
@@ -32,11 +32,11 @@
 
 ## Touchscreen & Web Preview
 
-![Touchscreen Home & Settings](release-assets/xiaohongshu/home-settings.png)
+![Touchscreen Home & Settings](release-assets/xiaohongshu/home-settings.webp)
 
-![Touchscreen Overview](release-assets/xiaohongshu/overview.png)
+![Touchscreen Overview](release-assets/xiaohongshu/overview.webp)
 
-![eSIM Web Console](release-assets/xiaohongshu/esim-web.png)
+![eSIM Web Console](release-assets/xiaohongshu/esim-web.webp)
 
 ## Supported Firmware & Quick Start
 

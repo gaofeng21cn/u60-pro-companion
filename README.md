@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/u60-pro-companion-logo-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/u60-pro-companion-logo.png" />
-    <img src="assets/branding/u60-pro-companion-logo.png" alt="U60 Pro Companion logo" width="132" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/u60-pro-companion-logo-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/u60-pro-companion-logo.webp" />
+    <img src="assets/branding/u60-pro-companion-logo.webp" alt="U60 Pro Companion logo" width="132" decoding="async" />
   </picture>
 </p>
 
@@ -16,9 +16,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/u60-pro-companion-overview-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/u60-pro-companion-overview.png" />
-    <img src="assets/branding/u60-pro-companion-overview.png" alt="U60 Pro Companion 免刷机随身路由伴侣架构总览" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/u60-pro-companion-overview-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/u60-pro-companion-overview.webp" />
+    <img src="assets/branding/u60-pro-companion-overview.webp" alt="U60 Pro Companion 免刷机随身路由伴侣架构总览" width="100%" decoding="async" loading="lazy" />
   </picture>
 </p>
 
@@ -38,13 +38,13 @@
 
 小屏提供“深色”与“浅色”两套统一布局的主题，锁屏、总览、网络、代理、组网、设置以及系统更新交互与原厂手感保持一致；双击电源键随时切回原厂界面。
 
-![小屏总览与设置](release-assets/xiaohongshu/home-settings.png)
+![小屏总览与设置](release-assets/xiaohongshu/home-settings.webp)
 
-![小屏总览](release-assets/xiaohongshu/overview.png)
+![小屏总览](release-assets/xiaohongshu/overview.webp)
 
-![小屏设置与主题](release-assets/xiaohongshu/settings.png)
+![小屏设置与主题](release-assets/xiaohongshu/settings.webp)
 
-![eSIM 网页管理](release-assets/xiaohongshu/esim-web.png)
+![eSIM 网页管理](release-assets/xiaohongshu/esim-web.webp)
 
 ---
 
