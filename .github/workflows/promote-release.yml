@@ -85,6 +85,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout OPL release toolchain
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ vars.OPL_FAMILY_OWNER || github.repository_owner }}/opl-release
+          ref: v1
+          path: .opl-release-toolchain
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: u60-qualified-publication-${{ github.run_id }}
@@ -92,15 +106,74 @@ jobs:
       - name: Publish the qualified original archive
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPL_RELEASE_NOTES_CODEX_API_KEY: ${{ secrets.OPL_RELEASE_NOTES_CODEX_API_KEY }}
           TAG: ${{ needs.verify.outputs.tag }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json
+          prev_tag="$(python3 - <<'PY'
+          import json, os, re, subprocess
           from pathlib import Path
-          source=json.loads(Path('publication/candidate.json').read_text())
-          qualification=json.loads(Path('publication/qualification.json').read_text())
-          Path('release-notes.md').write_text('U60 Pro Companion '+source['tag']+'\n\nSource: '+source['source_commit']+'.\n\nHost regressions and ARM64 build passed. The release owner approved device qualification on '+qualification['firmware']+' for this exact archive. Other hardware validation keeps its documented scope.\n')
+          source = json.loads(Path('publication/candidate.json').read_text())
+          cur_tag = source['tag']
+          m_cur = re.match(r'^v(\d+)\.(\d+)\.(\d+)', cur_tag)
+          cur_tuple = tuple(int(x) for x in m_cur.groups()) if m_cur else (999999, 0, 0)
+          tags = subprocess.check_output(['git', 'tag', '-l', 'v*'], text=True).splitlines()
+          candidates = []
+          for t in tags:
+              t = t.strip()
+              if not t or t == cur_tag:
+                  continue
+              m = re.match(r'^v(\d+)\.(\d+)\.(\d+)(?:|-companion)$', t)
+              if m:
+                  tup = tuple(int(x) for x in m.groups())
+                  if tup < cur_tuple:
+                      candidates.append((tup, 0 if t.endswith('-companion') else 1, t))
+          candidates.sort(reverse=True)
+          print(candidates[0][2] if candidates else '')
+          PY
+          )"
+          source_commit="$(python3 -c 'import json; print(json.load(open("publication/candidate.json"))["source_commit"])')"
+          node .opl-release-toolchain/scripts/release-note-writer/writer.mjs --prepare || true
+          gen_args=(
+            --repo "$GITHUB_REPOSITORY"
+            --tag "$TAG"
+            --current-ref "$source_commit"
+            --product-name "U60 Pro Companion"
+            --output "$RUNNER_TEMP/generic-notes.md"
+            --sparkle-output "$RUNNER_TEMP/highlights.md"
+            --receipt-output "$RUNNER_TEMP/release-notes-receipt.json"
+          )
+          if [[ -n "$prev_tag" ]]; then
+            gen_args+=(--previous-tag "$prev_tag")
+          fi
+          node .opl-release-toolchain/scripts/release-note-writer/generate-product-notes.mjs "${gen_args[@]}"
+          PREV_TAG="$prev_tag" HIGHLIGHTS_FILE="$RUNNER_TEMP/highlights.md" python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          source = json.loads(Path('publication/candidate.json').read_text())
+          qualification = json.loads(Path('publication/qualification.json').read_text())
+          highlights = Path(os.environ['HIGHLIGHTS_FILE']).read_text().strip()
+          repo = os.environ['GITHUB_REPOSITORY']
+          tag = source['tag']
+          prev_tag = os.environ.get('PREV_TAG', '').strip()
+          archive_name = source.get('archive') or next(Path('publication').glob('*.tar.gz')).name
+          firmware = qualification['firmware']
+          compare_line = (
+              f'**完整变更记录**：[`{prev_tag}...{tag}`](https://github.com/{repo}/compare/{prev_tag}...{tag})'
+              if prev_tag else
+              f'**发布版本标签**：[`{tag}`](https://github.com/{repo}/releases/tag/{tag})'
+          )
+          sections = [
+              highlights,
+              '## 兼容硬件与真机准入\n\n'
+              f'- **适用机型与基带固件**：中兴 U60 Pro（MU5250），当前候选归档（源码提交 `{source["source_commit"][:12]}`）已通过 **{firmware}** 真机准入回归、主机回归与 ARM64 交叉编译校验（公开归档仅针对 `B28` / `B31` 固件验收）。',
+              '## 安装与升级\n\n'
+              '- **面板无线在线更新（推荐已装用户）**：进入 Web 控制台「系统 / 在线更新」检查更新，经 Ed25519 Release Manifest 验签后直接完成无线 OTA 升级。\n'
+              f'- **离线 / USB 便携安装**：从下方 Assets 下载 `{archive_name}`，部署前请对照 `SHA256SUMS.txt` 与 `qualification.json` 校验归档摘要。',
+              compare_line,
+          ]
+          Path('release-notes.md').write_text('\n\n'.join(sections) + '\n')
           PY
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName > /dev/null 2>&1; then
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.tar.gz' --dir existing
