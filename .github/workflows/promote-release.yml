@@ -191,3 +191,11 @@ jobs:
               asset,=[a for a in release['assets'] if a['name']==path.name]
               assert asset['digest']=='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
           PY
+      - name: Notify Edge Download Mirror Prewarm
+        if: success()
+        continue-on-error: true
+        uses: gaofeng21cn/opl-release/.github/actions/notify-dl-prewarm@v1
+        with:
+          prewarm_token: ${{ secrets.OPL_DL_PREWARM_TOKEN }}
+          source: u60-pro-companion
+          release_tag: ${{ needs.verify.outputs.tag }}
