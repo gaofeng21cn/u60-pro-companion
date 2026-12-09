@@ -11,6 +11,7 @@
     "web",
     "ui",
     "esim-agent",
+    "integrations/opl-u60-connector",
     "scripts",
     "sdk",
     "packaging",
@@ -23,8 +24,19 @@
       "kind": "json"
     }
   ],
-  "prepare": [],
-  "verify": [],
+  "prepare": [
+    [
+      "python3",
+      "scripts/sync-version.py"
+    ]
+  ],
+  "verify": [
+    [
+      "python3",
+      "scripts/sync-version.py",
+      "--check"
+    ]
+  ],
   "lanes": [
     {
       "lane": "stable",

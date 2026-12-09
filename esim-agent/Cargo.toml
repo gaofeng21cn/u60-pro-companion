@@ -1,6 +1,6 @@
 [package]
 name = "u60-esim"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "Removable eUICC profile bridge for U60 Pro Enhanced"

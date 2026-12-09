@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+python3 scripts/sync-version.py --check
 mkdir -p build/tests
 for source in tests/test-theme.c tests/test-screen-lock.c tests/test-menu-layout.c tests/test-advanced-control.c tests/test-radio-tools.c tests/test-charge.c tests/test-power-role.c tests/test-web-policy.c tests/test-standby-policy.c tests/test-relay.c tests/test-network-diagnostics.c tests/test-ledger.c;do
  name=$(basename "$source" .c)
