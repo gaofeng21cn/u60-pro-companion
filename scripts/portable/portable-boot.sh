@@ -15,7 +15,7 @@ umask 077
   [ "$attempt" -eq 3 ] || sleep 5
   attempt=$((attempt + 1))
  done
- [ ! -s /data/tailscale/tailscaled.state ] || sh /data/tailscale/tailscale-start.sh
+ [ ! -s /data/tailscale/tailscaled.state ] || [ "$(cat /data/u60-panel/tailscale-autostart 2>/dev/null || echo 1)" = 0 ] || sh /data/tailscale/tailscale-start.sh
  [ ! -s /data/u60-clash/config.yaml ] || /data/u60-panel/network-profile.sh clash-boot
 ) </dev/null >/dev/null 2>&1 &
 nohup sh /data/u60-panel/usb-macnet-owner.sh boot </dev/null >/dev/null 2>&1 &

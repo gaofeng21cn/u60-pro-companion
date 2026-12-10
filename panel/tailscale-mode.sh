@@ -11,6 +11,7 @@ SOCKET="$ROOT/tmp/tailscale/tailscaled.sock"
 STATEDIR="$ROOT/tmp/tailscale"
 PIDFILE="$ROOT/data/tailscale/tailscaled.pid"
 MODEFILE="$ROOT/data/u60-panel/tailscale-mode"
+AUTOSTART_FILE="$ROOT/data/u60-panel/tailscale-autostart"
 PROC="$ROOT/proc"
 TUN="$ROOT/dev/net/tun"
 IFACE="$ROOT/sys/class/net/tailscale0"
@@ -21,11 +22,23 @@ LOCK="$ROOT/tmp/u60-tailscale-mode.lock"
 PAUSE=0.25
 [ -z "$TEST_ROOT" ] || PAUSE=0.01
 command=${1:-status}
-case "$command" in status|start|tun|userspace|standby-resume) ;; *) printf '%s\n' '{"ok":false,"message":"Unsupported mode command"}'; exit 2;; esac
+case "$command" in status|start|stop|boot|tun|userspace|standby-resume) ;; *) printf '%s\n' '{"ok":false,"message":"Unsupported mode command"}'; exit 2;; esac
 if [ -f "$ROOT/tmp/u60-standby/active" ] && [ "$command" != status ] && [ "$command" != standby-resume ];then
  printf '%s\n' '{"ok":false,"message":"Standby service transition in progress"}';exit 75
 fi
 [ "$command" != standby-resume ] || command=start
+if [ "$command" = boot ];then
+ if [ -r "$AUTOSTART_FILE" ];then
+  auto_val=$(tr -d ' \r\n\t' < "$AUTOSTART_FILE" 2>/dev/null || true)
+  if [ "$auto_val" = 0 ];then
+   saved_mode_boot=userspace
+   if [ -f "$MODEFILE" ];then IFS= read -r mode_boot < "$MODEFILE" || :; [ "${mode_boot:-}" != tun ] || saved_mode_boot=tun; fi
+   printf '{"ok":true,"mode":"%s","configured_mode":"%s","backend":"Stopped","running":false,"tun_ready":false,"rolled_back":false,"message":"Tailscale autostart disabled; daemon kept stopped"}\n' "$saved_mode_boot" "$saved_mode_boot"
+   exit 0
+  fi
+ fi
+ command=start
+fi
 saved_mode() { SAVED=userspace; if [ -f "$MODEFILE" ]; then IFS= read -r mode < "$MODEFILE" || :; [ "${mode:-}" != tun ] || SAVED=tun; fi; }
 owned() {
  case "${1:-}" in ''|*[!0-9]*|0|1) return 1;; esac
@@ -174,6 +187,15 @@ ready_mode() {
  return 1
 }
 save_mode() { temp="$MODEFILE.tmp.$$"; printf '%s\n' "$DESIRED" > "$temp" && mv "$temp" "$MODEFILE"; }
+if [ "$command" = stop ]; then
+ if [ -n "$OLD_OWNER" ]; then
+  stop_owned "$OLD_OWNER" || finish false 'Daemon did not stop gracefully'
+  OWNER=; ACTIVE=unknown; BACKEND=Stopped
+  finish true 'Tailscale daemon stopped to save power; identity and preferences preserved'
+ fi
+ BACKEND=Stopped
+ finish true 'Tailscale daemon already stopped'
+fi
 if [ -n "$OWNER" ] && [ "$ACTIVE" = "$DESIRED" ]; then
  if ready_mode; then save_mode || finish false 'Mode active but preference file could not be saved'; finish true 'Requested mode already active; existing preferences preserved'; fi
  finish false 'Existing daemon has not passed readiness checks; no process stopped'

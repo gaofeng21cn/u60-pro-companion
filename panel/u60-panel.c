@@ -2236,28 +2236,33 @@ static int ui_main(void) {
  time_t last_min=time(NULL)/60;int last_status_on=0;
  int need=0;while(!g_stop){
   int was_blanked=app.blanked;
-  if(g_wake){g_wake=0;last_input=now_ms();if(app.blanked)screen_unblank(&app);else screen_blank(&app);panel_screen_lock_wake(&app.shell,was_blanked&&!app.blanked,sh_new_theme());need=1;}
+  if(g_wake){g_wake=0;last_input=now_ms();if(app.blanked)screen_unblank(&app);else screen_blank(&app);panel_screen_lock_wake(&app.shell,was_blanked&&!app.blanked,sh_new_theme());need=!app.blanked;}
   if(g_power){g_power=0;last_input=now_ms();screen_unblank(&app);panel_screen_lock_wake(&app.shell,was_blanked&&!app.blanked,sh_new_theme());app.shell.power_open=1;logline("power menu opened");need=1;}
   if(was_blanked&&!app.blanked)next_snapshot=0;
-  if(app.blanked)panel_motion.active=0;
-  /* Input and helper completion wake the loop immediately. An idle screen
-   * only needs the next telemetry tick, rather than 33 wakeups per second. */
-  long sample_wait=1000-(now_ms()-last_sample);if(sample_wait<0)sample_wait=0;
-  int wait_ms=touch.down||screen_notice.pid?30:app.blanked?1000:panel_motion.active?16:(int)sample_wait;
-  if(panel_motion.active){long due=panel_motion.next-now_ms();if(due<0)due=0;if(wait_ms>due)wait_ms=(int)due;}
-  if(need)wait_ms=0;
+  if(app.blanked){panel_motion.active=0;need=0;}
+  /* Input, helper completion and signals wake the loop immediately. An idle
+   * blanked screen sleeps up to the 5s heartbeat interval instead of polling
+   * every second, and never drops into a need=1 busy loop while blanked. */
+  long loop_now=now_ms();
+  long sample_wait=1000-(loop_now-last_sample);
+  long hb_wait=last_hb?5000-(loop_now-last_hb):0;
+  long notice_retry=(!screen_notice.pid&&screen_notice.desired!=screen_notice.applied)?(screen_notice.retry_at>loop_now?screen_notice.retry_at-loop_now:0):-1;
+  long motion_due=panel_motion.active?(panel_motion.next-loop_now):0;
+  int wait_ms=(g_wake||g_power||g_stop)?0:panel_ui_wait_ms(app.blanked,need,touch.down,screen_notice.pid!=0,notice_retry,panel_motion.active,motion_due,sample_wait,hb_wait);
   struct pollfd events[2]={{touch.fd,POLLIN,0},{pw.pid&&!touch.down?pw.fd:-1,POLLIN,0}};
-  poll(events,2,wait_ms);struct pollfd p={touch.fd,POLLIN,0};
+  int ready=poll(events,2,wait_ms);struct pollfd p={touch.fd,POLLIN,0};
   /* Consume queued motion frames before drawing, avoiding a growing backlog
    * when touch sampling is faster than the LCD commit rate. Stop at release
    * so a subsequent tap sees fresh hit targets. */
-  for(int frames=0;frames<64;frames++){
-   touch_poll(&touch);
-   int blocked=was_blanked||app.blanked||touch_gate.blocked;
-   panel_touch_accept(&touch_gate,was_blanked||app.blanked,touch.down,touch.tap);
-   int x,y;touch_map(&touch,&x,&y);
-   if(blocked){app.shell.drag_active=0;}else{if(touch.down||touch.tap){last_input=now_ms();if(panel_motion.active){panel_motion.active=0;need=1;}}if(shell_pointer(&app,x,y,touch.down,touch.tap))need=1;}
-   if(!touch.down||poll(&p,1,0)<=0)break;
+  if(ready>0&&(events[0].revents&POLLIN)){
+   for(int frames=0;frames<64;frames++){
+    touch_poll(&touch);
+    int blocked=was_blanked||app.blanked||touch_gate.blocked;
+    panel_touch_accept(&touch_gate,was_blanked||app.blanked,touch.down,touch.tap);
+    int x,y;touch_map(&touch,&x,&y);
+    if(blocked){app.shell.drag_active=0;}else{if(touch.down||touch.tap){last_input=now_ms();if(panel_motion.active){panel_motion.active=0;need=1;}}if(shell_pointer(&app,x,y,touch.down,touch.tap))need=1;}
+    if(!touch.down||poll(&p,1,0)<=0)break;
+   }
   }
   touch.tap=0;
   int lcd_result=panel_lcd_notice_poll(&screen_notice,now_ms());
@@ -2272,7 +2277,7 @@ static int ui_main(void) {
    if(live_view||app.battery_power!=prev_bp||cur_min!=last_min||status_on!=last_status_on)need=1;
   }
   if(t-last_hb>=5000){hb();last_hb=t;}
-  if(!app.blanked&&!app.shell.power_open&&app.blank_sec>0&&t-last_input>=app.blank_sec*1000L){logline("automatic screen blank after %d seconds",app.blank_sec);screen_blank(&app);need=1;}
+  if(!app.blanked&&!app.shell.power_open&&app.blank_sec>0&&t-last_input>=app.blank_sec*1000L){logline("automatic screen blank after %d seconds",app.blank_sec);screen_blank(&app);need=!app.blanked;}
   if(need&&!app.blanked){render(&drm,&app);last_min=time(NULL)/60;last_status_on=app.shell.status[0]&&now_ms()<app.shell.status_until;need=0;}
   else if(panel_motion.active&&!app.blanked&&now_ms()>=panel_motion.next)render_motion(&drm);
  }

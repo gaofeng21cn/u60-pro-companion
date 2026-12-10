@@ -59,7 +59,7 @@ fi
 # screen boot mode all survive an upgrade.
 is_state() {
  case "$1" in
-  u60-panel/network-profile|u60-panel/tailscale-lan|u60-panel/tailscale-mode) return 0;;
+  u60-panel/network-profile|u60-panel/tailscale-lan|u60-panel/tailscale-mode|u60-panel/tailscale-autostart) return 0;;
   u60-panel/standby-mode|u60-panel/usb-role|u60-panel/compat-mode) return 0;;
   u60-panel/usb-macnet-enabled|u60-panel/usb-macnet-private/*|u60-panel/clash-autostart) return 0;;
   u60-panel/portable-release|u60-clash/panel-prefs.json|u60-clash/mode) return 0;;

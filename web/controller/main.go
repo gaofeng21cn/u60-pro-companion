@@ -1334,6 +1334,18 @@ func (a *App) deleteSubscription(args M) M {
 func (a *App) tailscaleState() M {
 	st, e := a.ts("GET", "status", nil)
 	if e != nil {
+		if _, sockErr := os.Stat(a.tsSock); errors.Is(sockErr, os.ErrNotExist) {
+			if info, stErr := os.Stat(filepath.Join(a.dataBaseDir(), "tailscale", "tailscaled.state")); stErr == nil && info.Size() > 0 {
+				out := success("")
+				out["status"] = "Stopped"
+				out["daemon_stopped"] = true
+				out["health"] = []string{"后台服务已暂停以省电；开启「私网组网开关」时自动启动"}
+				out["ips"] = []string{}
+				out["prefs"] = M{"WantRunning": false}
+				out["peers"] = []any{}
+				return out
+			}
+		}
 		return fail(e.Error())
 	}
 	prefs, e := a.ts("GET", "prefs", nil)
