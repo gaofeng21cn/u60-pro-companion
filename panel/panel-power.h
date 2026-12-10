@@ -31,6 +31,43 @@ static inline int panel_power_poll_ms(const struct panel_power_state *state)
  return state->waiting_second || (state->held && !state->long_fired) ? 20 : 1000;
 }
 
+static inline long panel_clamp_ms(long v, long max_v)
+{
+ if (v < 0)
+  return 0;
+ return v > max_v ? max_v : v;
+}
+
+/* Compute poll(2) timeout for ui_main. Blanked screens never render, so a stale
+ * redraw request must never force wait_ms=0; idle blanking sleeps up to the
+ * 5s heartbeat cadence while still waking immediately on signals or notices. */
+static inline int panel_ui_wait_ms(int blanked, int need, int touch_down,
+ int notice_active, long notice_retry_ms, int motion_active,
+ long motion_due_ms, long sample_wait_ms, long hb_wait_ms)
+{
+ long hb = panel_clamp_ms(hb_wait_ms, 5000);
+ long sample = panel_clamp_ms(sample_wait_ms, 1000);
+ long motion = panel_clamp_ms(motion_due_ms, 16);
+ if (blanked) {
+  if (touch_down || notice_active)
+   return 30;
+  long wait = hb;
+  if (notice_retry_ms >= 0 && notice_retry_ms < wait)
+   wait = notice_retry_ms;
+  return (int)wait;
+ }
+ if (need)
+  return 0;
+ if (touch_down || notice_active)
+  return 30;
+ if (motion_active)
+  return (int)motion;
+ long wait = sample;
+ if (notice_retry_ms >= 0 && notice_retry_ms < wait)
+  wait = notice_retry_ms;
+ return (int)wait;
+}
+
 static inline void panel_power_init(struct panel_power_state *state)
 {
 	state->last_ms = 0;

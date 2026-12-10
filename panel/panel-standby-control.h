@@ -30,6 +30,7 @@ static cJSON *standby_action(const char *action,const cJSON *args) {
  if(strcmp(action,"power.standby"))return NULL;const char*mode=jstr(args,"mode");
  if(strcmp(mode,"deep")&&strcmp(mode,"normal"))return reply(0,"请选择深度省电或服务常驻");
  if(!standby_mode_save(mode))return reply(0,"省电设置未保存，原设置保留");
+ if(!strcmp(mode,"deep")&&!fixture&&access("/etc/init.d/u60-standby",X_OK)==0){char out[256];char *av[]={"u60-standby","start",NULL};run_cmd("/etc/init.d/u60-standby",av,NULL,out,sizeof(out));}
  return reply(1,!strcmp(mode,"deep")?"已开启深度省电，空闲时跟随原厂休眠":"已选择服务常驻，已暂停的服务将自动恢复");
 }
 #endif

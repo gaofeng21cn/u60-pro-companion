@@ -169,5 +169,16 @@ class ModeTests(unittest.TestCase):
   core.unlink();core.symlink_to(slot)
   exe=self.root/'proc/80001/exe';exe.unlink();exe.symlink_to(os.path.realpath(slot))
   r=self.run_mode('status');self.assertTrue(r['ok']);self.assertTrue(r['running']);self.assertEqual(self.starts(),[])
+ def test_stop_gracefully_terminates_daemon_and_is_idempotent(self):
+  r=self.run_mode('stop');self.assertTrue(r['ok']);self.assertEqual(r['backend'],'Stopped');self.assertEqual(self.kills(),['80001'])
+  self.assertFalse((self.root/'proc/80001').exists())
+  r=self.run_mode('stop');self.assertTrue(r['ok']);self.assertEqual(r['backend'],'Stopped');self.assertEqual(self.kills(),['80001'])
+ def test_boot_respects_tailscale_autostart_flag(self):
+  shutil.rmtree(self.root/'proc/80001')
+  (self.root/'data/u60-panel/tailscale-mode').write_text('tun\n')
+  (self.root/'data/u60-panel/tailscale-autostart').write_text('0\n')
+  r=self.run_mode('boot');self.assertTrue(r['ok']);self.assertEqual(r['backend'],'Stopped');self.assertFalse(r['running']);self.assertEqual(self.starts(),[])
+  (self.root/'data/u60-panel/tailscale-autostart').write_text('1\n')
+  r=self.run_mode('boot');self.assertTrue(r['ok']);self.assertEqual(r['mode'],'tun');self.assertEqual(len(self.starts()),1)
 
 if __name__=='__main__':unittest.main()

@@ -249,9 +249,37 @@ static cJSON *ts_peer_test(const cJSON *args){
  cJSON_AddItemToArray(lines,cJSON_CreateString("具体网页或服务仍需按端口访问验证。"));
  cJSON_AddBoolToObject(r,"tunnel_ok",tunnel_ok);cJSON_AddBoolToObject(r,"ip_ok",ip_ok);return r;
 }
+static int ts_identity_exists(void){
+ return !fixture&&access("/data/tailscale/tailscaled.state",R_OK)==0&&access("/data/u60-panel/tailscale-mode.sh",X_OK)==0;
+}
+static int ts_autostart_save(int enabled){
+ if(fixture)return 1;
+ char tmp[]="/data/u60-panel/tailscale-autostart.XXXXXX";
+ int fd=mkstemp(tmp);if(fd<0)return 0;
+ const char *body=enabled?"1\n":"0\n";
+ int ok=!fchmod(fd,0600)&&write(fd,body,2)==2&&!fsync(fd);
+ if(close(fd))ok=0;
+ if(ok&&rename(tmp,"/data/u60-panel/tailscale-autostart"))ok=0;
+ if(!ok)unlink(tmp);
+ return ok;
+}
 static cJSON *ts_action(const char *action,const cJSON *args){
  if(!strcmp(action,"tailscale.peer_test"))return ts_peer_test(args);
  if(!strcmp(action,"tailscale.lan_gateway")){int enabled;if(!boolarg(args,"enabled",&enabled))return reply(0,"enabled 必须为布尔值");cJSON *r=ts_lan_run(enabled?"on":"off");cJSON_ReplaceItemInObject(r,"message",cJSON_CreateString(cJSON_IsTrue(jget(r,"ok"))?(enabled?"热点设备可通过 U60 访问组网 IPv4 地址":"热点组网共享已关闭"):"组网共享未成功，请检查 TUN 与局域网状态"));return r;}
+ if(!strcmp(action,"tailscale.connected")){
+  int want=0;if(!boolarg(args,"enabled",&want))return reply(0,"参数无效、出口不在线或局域网配置未知");
+  if(!fixture&&ts_identity_exists()){
+   cJSON *probe=ts_api("prefs",NULL);
+   if(!probe){
+    if(!want){
+     ts_autostart_save(0);
+     return reply(1,"Tailscale 后台已停止省电；开启时自动启动并保留现有身份");
+    }
+    cJSON *sr=ts_mode_run("start");int started=cJSON_IsTrue(jget(sr,"ok"));cJSON_Delete(sr);
+    if(!started)return reply(0,"无法启动 Tailscale 后台服务，请检查组网状态");
+   }else cJSON_Delete(probe);
+  }
+ }
  cJSON *prefs=ts_api("prefs",NULL),*patch=cJSON_CreateObject();const char *key=NULL;int value=0;
  if(!prefs){cJSON_Delete(patch);return reply(0,"无法读取 Tailscale 当前偏好，已拒绝修改");}
  if(!strcmp(action,"tailscale.connected"))key="WantRunning";
@@ -271,7 +299,7 @@ static cJSON *ts_action(const char *action,const cJSON *args){
  }else goto invalid;
  cJSON_Delete(prefs);prefs=NULL;cJSON *result=ts_api("prefs",patch);if(!result){cJSON_Delete(patch);return reply(0,"Tailscale 拒绝偏好修改，未确认生效");}cJSON_Delete(result);
  for(int n=0;n<6;n++){cJSON *after=ts_api("prefs",NULL),*v;int ok=after!=NULL;cJSON_ArrayForEach(v,patch){if(strstr(v->string,"Set"))continue;cJSON *got=jget(after,v->string);if(cJSON_IsArray(v)){if(cJSON_GetArraySize(v)!=cJSON_GetArraySize(got))ok=0;cJSON *r;cJSON_ArrayForEach(r,v)if(!arr_has(got,r->valuestring))ok=0;}else if(!cJSON_Compare(got,v,1))ok=0;}cJSON_Delete(after);
-  if(ok&&key&&!strcmp(key,"WantRunning")){cJSON *s=ts_api("status",NULL);ok=stringeq(s,"BackendState",value?"Running":"Stopped");cJSON_Delete(s);}if(ok){cJSON_Delete(patch);return reply(1,"Tailscale 偏好已保存并回读确认；路由发布仍受管理端审批约束");}if(!fixture){struct timespec t={0,200000000};nanosleep(&t,NULL);}}
+  if(ok&&key&&!strcmp(key,"WantRunning")){cJSON *s=ts_api("status",NULL);ok=stringeq(s,"BackendState",value?"Running":"Stopped");cJSON_Delete(s);}if(ok){if(!fixture&&key&&!strcmp(key,"WantRunning")){ts_autostart_save(value);if(!value){cJSON *sr=ts_mode_run("stop");cJSON_Delete(sr);}}cJSON_Delete(patch);return reply(1,!fixture&&key&&!strcmp(key,"WantRunning")&&!value?"Tailscale 已断开并停止后台省电；偏好与身份已保留":"Tailscale 偏好已保存并回读确认；路由发布仍受管理端审批约束");}if(!fixture){struct timespec t={0,200000000};nanosleep(&t,NULL);}}
  cJSON_Delete(patch);return reply(0,"修改已请求但回读未确认，连接可能仍在切换");
 invalid:cJSON_Delete(prefs);cJSON_Delete(patch);return reply(0,"参数无效、出口不在线或局域网配置未知");
 migration:cJSON_Delete(prefs);cJSON_Delete(patch);return reply(0,"当前为 userspace 模式；需先完成 TUN 与转发链路迁移验收");
@@ -318,13 +346,13 @@ static void wifi_sections(cJSON *root){
  relay_items(s,data);
 }
 static void ts_sections(cJSON *root){
- cJSON *s=section(root,"tailscale","Tailscale"),*p=ts_api("prefs",NULL),*st=ts_api("status",NULL),*d=jget(root,"data"),*td=cJSON_AddObjectToObject(d,"tailscale");int tun=tun_ready();const char *backend=jstr(st,"BackendState");cJSON_AddStringToObject(d,"tailscale_status",*backend?backend:"不可用");copy_value(td,"state",st,"BackendState");cJSON_AddBoolToObject(td,"tun_ready",tun);copy_value(td,"ips",st,"TailscaleIPs");
+ cJSON *s=section(root,"tailscale","Tailscale"),*p=ts_api("prefs",NULL),*st=ts_api("status",NULL),*d=jget(root,"data"),*td=cJSON_AddObjectToObject(d,"tailscale");int tun=tun_ready();int parked=(!p&&!st&&ts_identity_exists());const char *backend=parked?"Stopped":jstr(st,"BackendState");cJSON_AddStringToObject(d,"tailscale_status",*backend?backend:"不可用");if(parked)cJSON_AddStringToObject(td,"state","Stopped");else copy_value(td,"state",st,"BackendState");cJSON_AddBoolToObject(td,"tun_ready",tun);copy_value(td,"ips",st,"TailscaleIPs");
  cJSON *self_ip=cJSON_GetArrayItem(jget(st,"TailscaleIPs"),0);item(s,"self-ip","本机组网 IP","info",cJSON_IsString(self_ip)?self_ip->valuestring:"未连接",NULL,0,NULL);
  cJSON *test=item(s,"peer-test","设备连通测试","choice","选择在线设备","tailscale.peer_test",!strcmp(backend,"Running"),NULL),*candidate;
  cJSON_ReplaceItemInObject(test,"confirm",cJSON_CreateBool(0));
  cJSON_ArrayForEach(candidate,jget(st,"Peer")){cJSON *ip=cJSON_GetArrayItem(jget(candidate,"TailscaleIPs"),0);if(cJSON_IsTrue(jget(candidate,"Online"))&&cJSON_IsString(ip))choice(test,*jstr(candidate,"HostName")?jstr(candidate,"HostName"):ip->valuestring,"ip",ip->valuestring);}
  if(!cJSON_GetArraySize(jget(test,"choices")))cJSON_ReplaceItemInObject(test,"enabled",cJSON_CreateBool(0));
- toggle(s,"connected","私网组网开关","tailscale.connected",cJSON_IsTrue(jget(p,"WantRunning")),cJSON_IsBool(jget(p,"WantRunning")),"保留当前身份与其他偏好");
+ toggle(s,"connected","私网组网开关","tailscale.connected",parked?0:cJSON_IsTrue(jget(p,"WantRunning")),parked?1:cJSON_IsBool(jget(p,"WantRunning")),parked?"后台已停止省电；开启时自动启动并保留现有身份":"保留当前身份与其他偏好");
  cJSON *gateway=ts_lan_run("status");cJSON *gw=toggle(s,"lan-gateway","热点设备访问组网","tailscale.lan_gateway",cJSON_IsTrue(jget(gateway,"enabled")),cJSON_IsBool(jget(gateway,"enabled")),"所有热点设备可访问 Tailnet 的 100.x 地址，Clash 上网不变");
  if(cJSON_IsTrue(jget(gateway,"enabled"))&&!cJSON_IsTrue(jget(gateway,"active")))cJSON_ReplaceItemInObject(gw,"value",cJSON_CreateString("开启 · 等待 TUN"));copy_value(td,"lan_gateway",gateway,"enabled");copy_value(td,"lan_gateway_active",gateway,"active");cJSON_Delete(gateway);
  cJSON *mode_status=fixture?NULL:ts_mode_status_fast(backend,tun);if(!mode_status)mode_status=ts_mode_run("status");const char *mode_name=*jstr(mode_status,"mode")?jstr(mode_status,"mode"):(tun?"tun":"userspace");cJSON *mi=item(s,"mode","转发模式","choice",!strcmp(mode_name,"tun")?"TUN":"userspace","network.tailscale_mode",fixture||access("/data/u60-panel/tailscale-mode.sh",X_OK)==0,"切换会短暂重连；失败恢复原模式，复用现有身份");choice(mi,"TUN：内核转发","mode","tun");choice(mi,"userspace：本机组网","mode","userspace");cJSON_Delete(mode_status);
@@ -334,7 +362,7 @@ static void ts_sections(cJSON *root){
  cJSON *publish=toggle(s,"advertise_lan","远程访问 U60 内网","tailscale.advertise_lan",advertising,p&&lan,tun?"需要管理端批准子网路由":"请先开启 TUN 转发模式");if(!tun&&!advertising)cJSON_ReplaceItemInObject(publish,"enabled",cJSON_CreateBool(0));
  if(advertising){int approved=arr_has(jget(jget(st,"Self"),"PrimaryRoutes"),cidr)||arr_has(jget(jget(st,"Self"),"AllowedIPs"),cidr);cJSON_ReplaceItemInObject(publish,"value",cJSON_CreateString(approved?"已发布 · 已批准":"已发布 · 等待后台批准"));}toggle(s,"offer_exit","共享本机互联网","tailscale.offer_exit",offering,p&&(tun||offering),tun?"需要管理端批准出口节点":"userspace 模式尚未完成 TUN 转发迁移");
  cJSON *i=item(s,"exit","使用远程出口","choice",*jstr(p,"ExitNodeID")?"已选择":"不使用","tailscale.exit",p&&(tun||*jstr(p,"ExitNodeID")),tun?"取消远程出口后使用本地直连；开启 Clash 请到 Clash 页面":"选择出口需要先完成 TUN 转发迁移");choice(i,"不使用出口","id","");cJSON *peers=cJSON_AddArrayToObject(td,"peers"),*peer;int count=0;cJSON_ArrayForEach(peer,jget(st,"Peer")){if(count++>=64)break;cJSON *safe=cJSON_CreateObject();copy_value(safe,"name",peer,"HostName");copy_value(safe,"ips",peer,"TailscaleIPs");copy_value(safe,"online",peer,"Online");copy_value(safe,"exit_available",peer,"ExitNodeOption");cJSON_AddItemToArray(peers,safe);if(tun&&cJSON_IsTrue(jget(peer,"ExitNodeOption"))&&cJSON_IsTrue(jget(peer,"Online"))&&*jstr(peer,"ID"))choice(i,jstr(peer,"HostName"),"id",jstr(peer,"ID"));}
- copy_value(td,"exit_node",p,"ExitNodeID");copy_value(td,"advertised_routes",p,"AdvertiseRoutes");info(s,"backend","连接状态",st,"BackendState");
+ copy_value(td,"exit_node",p,"ExitNodeID");copy_value(td,"advertised_routes",p,"AdvertiseRoutes");if(parked)item(s,"backend","连接状态","info","Stopped",NULL,0,NULL);else info(s,"backend","连接状态",st,"BackendState");
  count=0;cJSON_ArrayForEach(peer,jget(st,"Peer")){if(count>=64)break;char id[32],value[160];snprintf(id,sizeof(id),"peer_%d",count++);cJSON*ip=cJSON_GetArrayItem(jget(peer,"TailscaleIPs"),0);snprintf(value,sizeof(value),"%s · %s",cJSON_IsTrue(jget(peer,"Online"))?"在线":"离线",cJSON_IsString(ip)?ip->valuestring:"地址未知");item(s,id,*jstr(peer,"HostName")?jstr(peer,"HostName"):"未命名设备","info",value,NULL,0,NULL);}
  cJSON *ordered=jget(s,"items");const char *front[]={"connected","lan-gateway","advertise_lan","peer-test","self-ip"};for(int k=4;k>=0;k--){for(int n=0;n<cJSON_GetArraySize(ordered);n++)if(!strcmp(jstr(cJSON_GetArrayItem(ordered,n),"id"),front[k])){cJSON *moved=cJSON_DetachItemFromArray(ordered,n);cJSON_InsertItemInArray(ordered,0,moved);break;}}
  cJSON_Delete(p);cJSON_Delete(st);

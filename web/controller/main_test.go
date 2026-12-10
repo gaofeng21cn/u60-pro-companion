@@ -767,3 +767,22 @@ func TestTailscaleHostnameChangesOnlyMaskedPreference(t *testing.T) {
 		t.Fatal("preferences not preserved")
 	}
 }
+
+func TestTailscaleStateReturnsStoppedWhenDaemonParked(t *testing.T) {
+	dir := t.TempDir()
+	stateFile := filepath.Join(dir, "tailscale", "tailscaled.state")
+	if err := os.MkdirAll(filepath.Dir(stateFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, []byte("existing-state\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{dataRoot: dir, tsSock: filepath.Join(dir, "missing.sock")}
+	r := a.tailscaleState()
+	if !boolv(r["ok"]) {
+		t.Fatalf("expected ok=true when daemon is parked, got %#v", r)
+	}
+	if text(r["status"]) != "Stopped" || !boolv(r["daemon_stopped"]) {
+		t.Fatalf("unexpected stopped state payload: %#v", r)
+	}
+}
