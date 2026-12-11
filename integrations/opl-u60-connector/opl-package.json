@@ -3,7 +3,7 @@
   "package_id": "opl-u60-connector",
   "display_name": "OPL U60 Companion Connector",
   "publisher": "gaofeng21cn",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "source": "first_party_repo_local",
   "source_repo": "https://github.com/gaofeng21cn/u60-pro-companion.git",
   "package_role": "capability_package",
@@ -128,6 +128,6 @@
       "README.md",
       "skills/opl-u60-connector/SKILL.md"
     ],
-    "digest": "sha256:ff35e4f40f993815fbca0359490b280f24ca2d0d735a53123fcaabe3d0147d49"
+    "digest": "sha256:efb20a34d3c0464b9cfa9d7b36145461233eea2b3effc18ae6d26df53295b7e0"
   }
 }
