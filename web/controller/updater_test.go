@@ -757,3 +757,39 @@ func TestDefaultMirrorPresetClearSnapshotAndRestartFlag(t *testing.T) {
 		t.Fatalf("expected restarting_web=true on companion apply, got: %v", ap)
 	}
 }
+
+func TestPatchWebAssetHomeDualSimAndOptionalManifest(t *testing.T) {
+	stockHome := []byte(`if(` + homeDualSimOld + `{}`)
+	patched, err := patchWebAsset("js/auth/home.js", stockHome, sha(stockHome), "0.3.2")
+	if err != nil {
+		t.Fatalf("patchWebAsset(js/auth/home.js) failed: %v", err)
+	}
+	if !strings.Contains(string(patched), "sim2_states") || strings.Contains(string(patched), "location.reload") {
+		t.Fatalf("unexpected patched home.js output: %s", patched)
+	}
+	if _, err := patchWebAsset("js/auth/home.js", patched, sha(stockHome), "0.3.2"); err == nil {
+		t.Fatal("expected re-patching already patched home.js to fail")
+	}
+
+	tmp := t.TempDir()
+	app := &App{dataRoot: filepath.Join(tmp, "data")}
+	webDir := filepath.Join(app.dataBaseDir(), "u60-web")
+	_ = os.MkdirAll(webDir, 0755)
+	h3 := strings.Repeat("a", 64)
+	_ = os.WriteFile(filepath.Join(webDir, "factory-web-B31.sha256"), []byte(
+		h3+"  index.html\n"+h3+"  js/main.js\n"+h3+"  js/config/ufi/U60Pro/menu.js\n"+sha(stockHome)+"  js/auth/home.js\n",
+	), 0644)
+	got, err := app.loadFactoryWebHashes("B31", filepath.Join(tmp, "none"))
+	if err != nil {
+		t.Fatalf("expected 4-entry B31 manifest to load, got: %v", err)
+	}
+	if got["js/auth/home.js"] != sha(stockHome) || len(got) != 4 {
+		t.Fatalf("unexpected manifest entries: %v", got)
+	}
+	_ = os.WriteFile(filepath.Join(webDir, "factory-web-B31.sha256"), []byte(
+		h3+"  index.html\n"+h3+"  js/main.js\n"+h3+"  js/config/ufi/U60Pro/menu.js\n"+h3+"  js/unknown.js\n",
+	), 0644)
+	if _, err := app.loadFactoryWebHashes("B31", filepath.Join(tmp, "none")); err == nil {
+		t.Fatal("expected unknown stock asset entry to be rejected")
+	}
+}
