@@ -3,9 +3,10 @@
 import argparse,datetime,gzip,hashlib,io,json,pathlib,re,shutil,subprocess,tarfile,urllib.request
 ROOT=pathlib.Path(__file__).resolve().parent
 FIRMWARE={b'BD_FLYMODEMMU5250V1.0.0B28':'B28',b'BD_CNMU5250V1.0.0B31':'B31'}
+ENHANCED_ROUTES='{hash:"#u60_enhanced",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_network",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_clash",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_tailscale",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_device",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_more",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_esim",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1}'
 WEB={'index.html':('<ul class="main-navigation-list">','<ul class="main-navigation-list">\n<li class="navigation-drawer -u60-enhanced"><div class="label"><a href="#" class="parent-link">增强功能</a></div><ul class="sub-navigation sub-hide"><li class="nav"><a href="#u60_enhanced" class="children-link">总览</a></li><li class="nav"><a href="#u60_enhanced_network" class="children-link">网络</a></li><li class="nav"><a href="#u60_enhanced_clash" class="children-link">代理</a></li><li class="nav"><a href="#u60_enhanced_tailscale" class="children-link">组网</a></li><li class="nav"><a href="#u60_enhanced_device" class="children-link">电源</a></li><li class="nav"><a href="#u60_enhanced_more" class="children-link">工具</a></li><li class="nav"><a href="#u60_enhanced_esim" class="children-link">eSIM</a></li></ul></li>'),
  'js/main.js':('require.config({paths:','require.config({urlArgs:"u60=20261012-esim-3",paths:'),
- 'js/config/ufi/U60Pro/menu.js':('return[','return[{hash:"#u60_enhanced",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_network",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_clash",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_tailscale",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_device",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_more",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_esim",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},')}
+ 'js/config/ufi/U60Pro/menu.js':('return[','return['+ENHANCED_ROUTES+',')}
 def sha(data):return hashlib.sha256(data).hexdigest()
 def patch_web(name,data,expected,cache_tag='20261012-esim-3'):
  if sha(data)!=expected:raise ValueError('Factory web fingerprint mismatch: '+name)
@@ -28,6 +29,15 @@ def patch_web(name,data,expected,cache_tag='20261012-esim-3'):
    icon_css='''<style id="u60-enhanced-navigation-style">\n.navigation-drawer.-u60-enhanced > .label::before{background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%236e7882%27 stroke-width=%271.6%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect x=%273%27 y=%274%27 width=%2718%27 height=%2716%27 rx=%272%27/%3E%3Cpath d=%27M3 9h18M8 4v5M16 4v5M7 13h3M14 13h3M7 17h3M14 17h3%27/%3E%3C/svg%3E")}\n.navigation-drawer.-u60-enhanced.imgTransform > .label::before{opacity:1;filter:invert(45%) sepia(48%) saturate(7045%) hue-rotate(197deg) brightness(104%) contrast(94%)}\n</style>\n'''
    text=text.replace('</head>',icon_css+'</head>',1)
   elif text.count('</head>')>1:raise ValueError('Unexpected factory document head')
+ elif name=='js/config/ufi/U60Pro/menu.js':
+  # Append enhanced routes at the end of the stock route array so factory
+  # indices (0: #login, 1: #change_password, 2: #privacy_policy, 3: #home)
+  # and post-login default landing routes remain 100% untouched.
+  m=re.search(r'(\]\s*;?\s*\}\s*\)\s*;?\s*)$',text)
+  if not m:raise ValueError('Unexpected factory menu terminator')
+  prefix=text[:m.start()]
+  sep='' if prefix.rstrip().endswith('[') else ','
+  text=prefix+sep+ENHANCED_ROUTES+m.group(1)
  else:text=text.replace(old,new,1)
  return text.encode('utf-8')
 def verify(root):

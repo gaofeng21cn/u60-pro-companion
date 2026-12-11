@@ -120,6 +120,10 @@ def build_companion_slot_archive(
             shutil.copyfile(ROOT / 'scripts' / 'portable' / sh_name, dst)
             dst.chmod(0o700)
 
+        mount_dst = stage / 'scripts' / 'web-mount.sh'
+        shutil.copyfile(ROOT / 'web' / 'factory' / 'mount.sh', mount_dst)
+        mount_dst.chmod(0o700)
+
         web_ext = stage / 'web-extension'
         for local, remote in [
             ('u60-web-advanced.js', 'js/u60-web-advanced.js'),

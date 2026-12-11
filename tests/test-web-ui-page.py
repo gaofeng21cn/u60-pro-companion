@@ -47,25 +47,30 @@ DRIVER = textwrap.dedent(
       Main: { type: 'Selector', now: 'Mojie', all: ['Mojie'] },
       Mojie: { type: 'Selector', now: 'Main', all: ['Main'] },
     };
-    Promise.all([
-      context.activeLeafPath(groups, 'global'),
-      context.activeLeafPath(cycle, 'global'),
-      context.activeLeafPath(groups, 'direct'),
-    ]).then(([path, looped, direct]) => {
-      console.log(JSON.stringify({
-        path, looped, direct,
-        escaped: context.esc('<b>&"'),
-        bytes: context.fmtBytes(1536),
-        mode: context.modeLabel('rule'),
-      }));
-    });
+        Promise.all([
+          context.activeLeafPath(groups, 'global'),
+          context.activeLeafPath(cycle, 'global'),
+          context.activeLeafPath(groups, 'direct'),
+          context.activeLeafPath(groups, 'rule'),
+        ]).then(([path, looped, direct, ruleFallback]) => {
+          console.log(JSON.stringify({
+            path, looped, direct, ruleFallback,
+            escaped: context.esc('<b>&"'),
+            bytes: context.fmtBytes(1536),
+            mode: context.modeLabel('rule'),
+          }));
+        });
     """
 )
 
 
 class UiPageTests(unittest.TestCase):
-    def test_script_parses(self):
-        script = re.search(r"<script>(.*?)</script>", PAGE.read_text(encoding="utf-8"), re.S)
+    def test_script_parses_and_matches_official_zte_palette(self):
+        raw = PAGE.read_text(encoding="utf-8")
+        self.assertIn("#0f87f7", raw)
+        self.assertIn("#f6f8fb", raw)
+        self.assertNotIn("#3ee0b2", raw)
+        script = re.search(r"<script>(.*?)</script>", raw, re.S)
         self.assertIsNotNone(script)
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "page.js"
@@ -83,6 +88,7 @@ class UiPageTests(unittest.TestCase):
         self.assertEqual(got["path"], ["GLOBAL", "Main"])
         self.assertEqual(got["looped"], [])
         self.assertEqual(got["direct"], [])
+        self.assertEqual(got["ruleFallback"], [])
         self.assertEqual(got["escaped"], "&lt;b&gt;&amp;&quot;")
         self.assertEqual(got["bytes"], "1.5 KB")
         self.assertEqual(got["mode"], "规则分流")

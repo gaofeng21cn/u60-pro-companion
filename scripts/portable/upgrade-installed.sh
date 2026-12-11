@@ -251,6 +251,7 @@ CHANGED=1
 
 install_one() {
  dst=$1; src=$2; mode=$3
+ mkdir -p "$(dirname "$dst")"
  # Preserve the inode of unchanged live executables, sockets' owners and assets.
  if [ -f "$dst" ] && [ "$(sha256sum "$dst" | cut -d ' ' -f 1)" = "$(sha256sum "$src" | cut -d ' ' -f 1)" ];then
   chmod "$mode" "$dst";return 0
@@ -266,12 +267,16 @@ while IFS= read -r rel; do
   u60-clash/mihomo|u60-clash/start.sh|u60-clash/tailscale-start.sh) install_one "/data/$rel" "$STAGE/$rel" 700;;
   tailscale/bin/*) install_one "/data/$rel" "$STAGE/$rel" 700;;
   u60-web/mount.sh) install_one "/data/$rel" "$STAGE/$rel" 700;;
-  u60-web/public/*) install_one "/data/$rel" "$STAGE/$rel" 644;;
+  u60-web/public/*|u60-clash/ui/*) install_one "/data/$rel" "$STAGE/$rel" 644;;
   *) install_one "/data/$rel" "$STAGE/$rel" 600;;
  esac
 done <<EOF
 $PLAN
 EOF
+[ -d /data/u60-web ] && chmod 755 /data/u60-web
+[ -d /data/u60-web/public ] && find /data/u60-web/public -type d -exec chmod 755 '{}' \;
+[ -d /data/u60-clash ] && chmod 755 /data/u60-clash
+[ -d /data/u60-clash/ui ] && find /data/u60-clash/ui -type d -exec chmod 755 '{}' \;
 while IFS= read -r rel; do
  [ -n "$rel" ] || continue
  install_one "/etc/init.d/$rel" "$STAGE/init/$rel" 700

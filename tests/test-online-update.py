@@ -338,12 +338,41 @@ def test_manifest_builder_and_offline_hot_update(tmp: pathlib.Path, go_bin: str)
     assert chk['ok'] is True, chk
     assert chk['available_count'] >= 1
 
-    app_res = call_ctrl('web.update.apply', {'target': 'companion', 'confirm_metered': True})
+    # Simulate portable-boot.sh's umask 077 and pre-existing 0700 directory poisoning
+    # so we prove OTA hot-updates always materialize 0755 traversable directories and
+    # preserve stock menu.js route order (#home before #u60_enhanced).
+    poisoned_dir = sim_data / 'u60-web' / 'public' / 'js' / 'auth'
+    poisoned_dir.mkdir(parents=True, exist_ok=True)
+    poisoned_dir.chmod(0o700)
+    (sim_data / 'u60-web').chmod(0o700)
+    old_umask = os.umask(0o077)
+    try:
+        app_res = call_ctrl('web.update.apply', {'target': 'companion', 'confirm_metered': True})
+    finally:
+        os.umask(old_umask)
     assert app_res['ok'] is True, app_res
     assert 'companion' in app_res['last_applied_summary']
     assert (sim_data / 'u60-web' / 'public' / 'u60-extension-version.txt').read_text(encoding='utf-8').strip() == 'v0.2.5-companion'
     patched_index = (sim_data / 'u60-web' / 'public' / 'index.html').read_text(encoding='utf-8')
     assert 'u60=0.2.5' in patched_index and '#u60_enhanced_more' in patched_index
+    patched_menu = (sim_data / 'u60-web' / 'public' / 'js' / 'config' / 'ufi' / 'U60Pro' / 'menu.js').read_text(encoding='utf-8')
+    assert patched_menu.index('#home') < patched_menu.index('#u60_enhanced'), patched_menu
+    assert (sim_data / 'u60-web' / 'mount.sh').is_file()
+    assert 'normalize_public_permissions' in (sim_data / 'u60-web' / 'mount.sh').read_text(encoding='utf-8')
+    for must_755 in (
+        sim_data / 'u60-web',
+        sim_data / 'u60-web' / 'public',
+        sim_data / 'u60-web' / 'public' / 'js',
+        sim_data / 'u60-web' / 'public' / 'js' / 'auth',
+        sim_data / 'u60-web' / 'public' / 'tmpl' / 'auth',
+        sim_data / 'u60-clash' / 'ui',
+    ):
+        mode = must_755.stat().st_mode & 0o777
+        assert mode == 0o755, (must_755, oct(mode))
+    for pub_file in (sim_data / 'u60-web' / 'public').rglob('*'):
+        if pub_file.is_file():
+            mode = pub_file.stat().st_mode & 0o777
+            assert mode == 0o644, (pub_file, oct(mode))
 
     # Verify screen-snapshot.json zero-fork cache was emitted!
     snap_file = sim_data / 'u60-runtime' / 'state' / 'screen-snapshot.json'

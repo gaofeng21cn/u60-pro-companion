@@ -21,10 +21,12 @@ import (
 )
 
 var (
-	htmlUlTagRe    = regexp.MustCompile(`</?ul\b[^>]*>`)
-	companionBins  = []string{"u60-panel", "panel-control", "panel-ubus", "panel-wifi-crypto", "panel-relay", "panel-standby", "panel-web", "panel-web-control", "u60-esim"}
-	stockWebAssets = []string{"index.html", "js/main.js", "js/config/ufi/U60Pro/menu.js"}
-	metaAssetFiles = map[string]bool{
+	htmlUlTagRe        = regexp.MustCompile(`</?ul\b[^>]*>`)
+	menuTerminatorRe   = regexp.MustCompile(`(\]\s*;?\s*\}\s*\)\s*;?\s*)$`)
+	enhancedMenuRoutes = `{hash:"#u60_enhanced",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_network",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_clash",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_tailscale",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_device",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_more",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_esim",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1}`
+	companionBins      = []string{"u60-panel", "panel-control", "panel-ubus", "panel-wifi-crypto", "panel-relay", "panel-standby", "panel-web", "panel-web-control", "u60-esim"}
+	stockWebAssets     = []string{"index.html", "js/main.js", "js/config/ufi/U60Pro/menu.js"}
+	metaAssetFiles     = map[string]bool{
 		"update-trust-roots.json": true,
 		"factory-web.sha256":      true,
 		"factory-web-B31.sha256":  true,
@@ -120,12 +122,19 @@ func patchWebAsset(name string, stock []byte, expectedSHA, cacheTag string) ([]b
 		}
 		return []byte(strings.Replace(content, old, `require.config({urlArgs:"u60=`+cleanTag+`",paths:`, 1)), nil
 	case "js/config/ufi/U60Pro/menu.js":
-		old := `return[`
-		routes := `return[{hash:"#u60_enhanced",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_network",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_clash",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_tailscale",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_device",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_more",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_esim",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},`
-		if strings.Count(content, old) != 1 {
+		if strings.Count(content, `return[`) != 1 {
 			return nil, errors.New("原厂 menu.js 路由表异常")
 		}
-		return []byte(strings.Replace(content, old, routes, 1)), nil
+		loc := menuTerminatorRe.FindStringIndex(content)
+		if loc == nil {
+			return nil, errors.New("原厂 menu.js 结尾结构异常")
+		}
+		prefix := content[:loc[0]]
+		sep := ","
+		if strings.HasSuffix(strings.TrimSpace(prefix), "[") {
+			sep = ""
+		}
+		return []byte(prefix + sep + enhancedMenuRoutes + content[loc[0]:]), nil
 	default:
 		return nil, errors.New("不支持的原厂网页补丁目标: " + name)
 	}
@@ -293,6 +302,31 @@ func copyDirRecursiveFiltered(srcDir, dstDir string, skipRel map[string]bool, us
 
 func copyDirRecursive(srcDir, dstDir string) error {
 	return copyDirRecursiveFiltered(srcDir, dstDir, nil, false)
+}
+
+// normalizePublicTreePerms explicitly enforces 0755 on directories and 0644 on
+// regular files, bypassing the daemon's umask 077 so OverlayFS lowerdirs and
+// external-ui directories remain world-traversable by stock web servers.
+func normalizePublicTreePerms(rootDir string) error {
+	st, err := os.Lstat(rootDir)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return errors.New("静态目录不是合法目录: " + rootDir)
+	}
+	return filepath.Walk(rootDir, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("静态目录不允许符号链接: " + path)
+		}
+		if info.IsDir() {
+			return os.Chmod(path, 0755)
+		}
+		return os.Chmod(path, 0644)
+	})
 }
 
 func replaceDirAtomic(srcDir, dstDir string) error {
@@ -522,9 +556,12 @@ func (a *App) ensureRuntimeBootstrap() error {
 			_ = linkOrCopyFile(filepath.Join(clashDir, "config.example.yaml"), filepath.Join(slotDir, "clash-ui", "config.example.yaml"), 0600)
 		}
 		webDir := filepath.Join(a.dataBaseDir(), "u60-web")
+		_ = os.Chmod(webDir, 0755)
 		webPub := filepath.Join(webDir, "public")
 		if st, err := os.Lstat(webPub); err == nil && st.IsDir() {
+			_ = normalizePublicTreePerms(webPub)
 			_ = copyDirRecursiveFiltered(webPub, filepath.Join(slotDir, "web-public"), metaAssetFiles, true)
+			_ = normalizePublicTreePerms(filepath.Join(slotDir, "web-public"))
 		}
 		for mf := range metaAssetFiles {
 			srcM := filepath.Join(webDir, mf)
@@ -551,6 +588,9 @@ func (a *App) ensureRuntimeBootstrap() error {
 		}
 		scriptEntries, _ := os.ReadDir(filepath.Join(slotDir, "scripts"))
 		for _, ent := range scriptEntries {
+			if ent.Name() == "web-mount.sh" || ent.Name() == "portable-boot.sh" {
+				continue
+			}
 			if err := atomicSymlink(filepath.Join(compFamily, "current", "scripts", ent.Name()), filepath.Join(panelDir, ent.Name())); err != nil {
 				return err
 			}
@@ -862,6 +902,14 @@ func (a *App) stageCompanionSlot(spec CompanionSpec, archiveFile, variant string
 		}
 	}
 	_ = atomicWrite(filepath.Join(webPubStage, "u60-extension-version.txt"), []byte(spec.ReleaseTag+"\n"), 0644)
+	if err := normalizePublicTreePerms(webPubStage); err != nil {
+		return "", err
+	}
+	if st, err := os.Lstat(filepath.Join(stageDir, "clash-ui", "ui")); err == nil && st.IsDir() {
+		if err := normalizePublicTreePerms(filepath.Join(stageDir, "clash-ui", "ui")); err != nil {
+			return "", err
+		}
+	}
 	if err := writeSlotReceipt(stageDir, SlotReceipt{
 		Component:           "companion",
 		Version:             spec.Version,
@@ -1069,7 +1117,7 @@ func (a *App) syncCompanionMaterializedLinks() error {
 	}
 	if entries, err := os.ReadDir(filepath.Join(compCur, "scripts")); err == nil {
 		for _, ent := range entries {
-			if strings.HasSuffix(ent.Name(), ".sh") && ent.Name() != "portable-boot.sh" {
+			if strings.HasSuffix(ent.Name(), ".sh") && ent.Name() != "portable-boot.sh" && ent.Name() != "web-mount.sh" {
 				if err := atomicSymlink(filepath.Join(compCur, "scripts", ent.Name()), filepath.Join(panelDir, ent.Name())); err != nil {
 					return err
 				}
@@ -1078,6 +1126,16 @@ func (a *App) syncCompanionMaterializedLinks() error {
 	}
 
 	webDir := filepath.Join(a.dataBaseDir(), "u60-web")
+	if err := os.MkdirAll(webDir, 0755); err != nil {
+		return err
+	}
+	_ = os.Chmod(webDir, 0755)
+	webMountSrc := filepath.Join(compCur, "scripts", "web-mount.sh")
+	if st, err := os.Stat(webMountSrc); err == nil && st.Mode().IsRegular() {
+		if err := copyFileMode(webMountSrc, filepath.Join(webDir, "mount.sh"), 0700); err != nil {
+			return err
+		}
+	}
 	for mf := range metaAssetFiles {
 		for _, base := range []string{filepath.Join(compCur, "meta"), filepath.Join(compCur, "web-extension")} {
 			src := filepath.Join(base, mf)
@@ -1096,7 +1154,12 @@ func (a *App) syncCompanionMaterializedLinks() error {
 	}
 	clashUISrc := filepath.Join(compCur, "clash-ui", "ui")
 	if st, err := os.Stat(clashUISrc); err == nil && st.IsDir() {
-		if err := replaceDirAtomic(clashUISrc, filepath.Join(clashDir, "ui")); err != nil {
+		_ = os.Chmod(clashDir, 0755)
+		clashUIDst := filepath.Join(clashDir, "ui")
+		if err := replaceDirAtomic(clashUISrc, clashUIDst); err != nil {
+			return err
+		}
+		if err := normalizePublicTreePerms(clashUIDst); err != nil {
 			return err
 		}
 	}
@@ -1108,6 +1171,7 @@ func (a *App) syncCompanionMaterializedLinks() error {
 	webPubSrc := filepath.Join(compCur, "web-public")
 	webPubDst := filepath.Join(webDir, "public")
 	if st, err := os.Stat(webPubSrc); err == nil && st.IsDir() {
+		_ = normalizePublicTreePerms(webPubSrc)
 		mountScript := filepath.Join(webDir, "mount.sh")
 		_, mountExists := os.Stat(mountScript)
 		if a.isLiveDeviceEnv() && mountExists == nil {
@@ -1118,11 +1182,16 @@ func (a *App) syncCompanionMaterializedLinks() error {
 				return errors.New("卸载网页 overlay 失败，无法安全替换静态资源")
 			}
 			if err := replaceDirAtomic(webPubSrc, webPubDst); err != nil {
+				_ = normalizePublicTreePerms(webPubDst)
 				ctxRecover, cancelRecover := context.WithTimeout(context.Background(), 8*time.Second)
 				_ = exec.CommandContext(ctxRecover, "sh", mountScript, "start").Run()
 				cancelRecover()
 				return err
 			}
+			if err := normalizePublicTreePerms(webPubDst); err != nil {
+				return err
+			}
+			_ = os.Chmod(webDir, 0755)
 			ctxStart, cancelStart := context.WithTimeout(context.Background(), 8*time.Second)
 			errStart := exec.CommandContext(ctxStart, "sh", mountScript, "start").Run()
 			cancelStart()
@@ -1133,6 +1202,10 @@ func (a *App) syncCompanionMaterializedLinks() error {
 			if err := replaceDirAtomic(webPubSrc, webPubDst); err != nil {
 				return err
 			}
+			if err := normalizePublicTreePerms(webPubDst); err != nil {
+				return err
+			}
+			_ = os.Chmod(webDir, 0755)
 		}
 	}
 	return nil

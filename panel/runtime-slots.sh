@@ -69,6 +69,14 @@ link_or_copy() {
  chmod "$mode" "$dst"
 }
 
+normalize_public_tree() {
+ tree_dir=$1
+ [ -d "$tree_dir" ] && [ ! -L "$tree_dir" ] || return 0
+ chmod 755 "$tree_dir"
+ find "$tree_dir" -type d -exec chmod 755 '{}' \;
+ find "$tree_dir" -type f -exec chmod 644 '{}' \;
+}
+
 copy_tree_hardlink() {
  src_dir=$1; dst_dir=$2; mode=$3
  [ -d "$src_dir" ] && [ ! -L "$src_dir" ] || return 0
@@ -165,11 +173,20 @@ sync_companion() {
   link_or_copy "$src_sh" "$comp_slot/scripts/$base" 700
  done
 
+ [ -d "$CLASH_DIR" ] && chmod 755 "$CLASH_DIR" 2>/dev/null || true
+ normalize_public_tree "$CLASH_DIR/ui"
  copy_tree_hardlink "$CLASH_DIR/ui" "$comp_slot/clash-ui/ui" 644
+ normalize_public_tree "$comp_slot/clash-ui/ui"
  if [ -f "$CLASH_DIR/config.example.yaml" ] && [ ! -L "$CLASH_DIR/config.example.yaml" ]; then
   link_or_copy "$CLASH_DIR/config.example.yaml" "$comp_slot/clash-ui/config.example.yaml" 600
  fi
+ [ -d "$WEB_DIR" ] && chmod 755 "$WEB_DIR" 2>/dev/null || true
+ if [ -f "$WEB_DIR/mount.sh" ] && [ ! -L "$WEB_DIR/mount.sh" ]; then
+  link_or_copy "$WEB_DIR/mount.sh" "$comp_slot/scripts/web-mount.sh" 700
+ fi
+ normalize_public_tree "$WEB_DIR/public"
  copy_tree_hardlink "$WEB_DIR/public" "$comp_slot/web-public" 644
+ normalize_public_tree "$comp_slot/web-public"
  for meta_file in update-trust-roots.json factory-web.sha256 factory-web-B31.sha256; do
   if [ -f "$WEB_DIR/$meta_file" ] && [ ! -L "$WEB_DIR/$meta_file" ]; then
    link_or_copy "$WEB_DIR/$meta_file" "$comp_slot/meta/$meta_file" 600
@@ -191,6 +208,7 @@ sync_companion() {
  for sh_file in "$comp_slot/scripts"/*.sh; do
   [ -f "$sh_file" ] || continue
   base=$(basename "$sh_file")
+  [ "$base" = "web-mount.sh" ] && continue
   atomic_ln "$RUNTIME_ROOT/companion/current/scripts/$base" "$PANEL_DIR/$base"
  done
 }

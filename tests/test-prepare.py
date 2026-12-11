@@ -8,13 +8,15 @@ class Preparation(unittest.TestCase):
   self.assertEqual(m.FIRMWARE[b'BD_CNMU5250V1.0.0B31'],'B31')
   self.assertNotIn(b'BD_CNMU5250V1.0.0B27',m.FIRMWARE)
  def test_stock_patch_and_auth_route(self):
-  examples={'index.html':b'<ul class="main-navigation-list"><li>stock<ul><li>nested</li></ul></li></ul><script data-main="js/main">','js/main.js':b'require.config({paths:abc','js/config/ufi/U60Pro/menu.js':b'define(function(){return[abc'}
+  examples={'index.html':b'<ul class="main-navigation-list"><li>stock<ul><li>nested</li></ul></li></ul><script data-main="js/main">','js/main.js':b'require.config({paths:abc','js/config/ufi/U60Pro/menu.js':b'define(function(){return[{hash:"#login",path:"login"},{hash:"#home",path:"auth/home"}]});'}
   for name,data in examples.items():
    patched=m.patch_web(name,data,m.sha(data));self.assertNotEqual(patched,data)
    with self.assertRaises(ValueError):m.patch_web(name,patched,m.sha(data))
   menu=m.patch_web('js/config/ufi/U60Pro/menu.js',examples['js/config/ufi/U60Pro/menu.js'],m.sha(examples['js/config/ufi/U60Pro/menu.js']))
   self.assertIn(b'requireLogin:!0',menu)
   self.assertEqual(menu.count(b'path:"auth/u60-enhanced"'),7)
+  self.assertLess(menu.index(b'#login'),menu.index(b'#home'))
+  self.assertLess(menu.index(b'#home'),menu.index(b'#u60_enhanced'))
  def test_menu_added_after_nested_stock_entries(self):
   data=b'<ul class="main-navigation-list"><li>stock<ul><li>nested</li></ul></li></ul><script data-main="js/main">'
   result=m.patch_web('index.html',data,m.sha(data))
