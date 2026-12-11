@@ -21,11 +21,14 @@ import (
 )
 
 var (
-	htmlUlTagRe        = regexp.MustCompile(`</?ul\b[^>]*>`)
-	menuTerminatorRe   = regexp.MustCompile(`(\]\s*;?\s*\}\s*\)\s*;?\s*)$`)
-	enhancedMenuRoutes = `{hash:"#u60_enhanced",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_network",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_clash",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_tailscale",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_device",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_more",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_esim",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1}`
-	companionBins      = []string{"u60-panel", "panel-control", "panel-ubus", "panel-wifi-crypto", "panel-relay", "panel-standby", "panel-web", "panel-web-control", "u60-esim"}
-	stockWebAssets     = []string{"index.html", "js/main.js", "js/config/ufi/U60Pro/menu.js"}
+	htmlUlTagRe            = regexp.MustCompile(`</?ul\b[^>]*>`)
+	menuTerminatorRe       = regexp.MustCompile(`(\]\s*;?\s*\}\s*\)\s*;?\s*)$`)
+	enhancedMenuRoutes     = `{hash:"#u60_enhanced",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_network",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_clash",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_tailscale",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_device",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_more",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_esim",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1}`
+	homeDualSimOld         = `"sim ready"!=w.sim_states){var b=t.getPinData();r.page(function(e){var t=e.sim_states;return"sim undetected"==t?r.pageState.NO_SIM:"wait pin"==t?r.pageState.WAIT_PIN:"wait puk"!=t&&0!=e.pinnumber||0==e.puknumber?0==e.puknumber||"sim destroy"==t?r.pageState.PUK_LOCKED:void location.reload():r.pageState.WAIT_PUK}(b))}`
+	homeDualSimNew         = `"sim ready"!=("2"==w.simcard_active_slot_temp?w.sim2_states:w.sim_states)){var b=t.getPinData();r.page(function(e){var a="2"==e.current_sim_slot||"2"==w.simcard_active_slot_temp,t=a?e.sim2_states:e.sim_states,n=a?e.sim2_pinnumber:e.pinnumber,u=a?e.sim2_puknumber:e.puknumber;return"sim ready"==t||""==t?r.pageState.OK:"sim undetected"==t?r.pageState.NO_SIM:"wait pin"==t?r.pageState.WAIT_PIN:"wait puk"!=t&&0!=n||0==u?0==u||"sim destroy"==t?r.pageState.PUK_LOCKED:r.pageState.OK:r.pageState.WAIT_PUK}(b))}`
+	companionBins          = []string{"u60-panel", "panel-control", "panel-ubus", "panel-wifi-crypto", "panel-relay", "panel-standby", "panel-web", "panel-web-control", "u60-esim"}
+	stockWebAssets         = []string{"index.html", "js/main.js", "js/config/ufi/U60Pro/menu.js"}
+	optionalStockWebAssets = []string{"js/auth/home.js"}
 	metaAssetFiles     = map[string]bool{
 		"update-trust-roots.json": true,
 		"factory-web.sha256":      true,
@@ -63,7 +66,7 @@ func patchWebAsset(name string, stock []byte, expectedSHA, cacheTag string) ([]b
 		return nil, fmt.Errorf("原厂网页指纹不匹配: %s", name)
 	}
 	if cacheTag == "" {
-		cacheTag = "20261012-esim-3"
+		cacheTag = "20261211-dualsim-1"
 	}
 	cleanTag := strings.Map(func(r rune) rune {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' {
@@ -135,6 +138,11 @@ func patchWebAsset(name string, stock []byte, expectedSHA, cacheTag string) ([]b
 			sep = ""
 		}
 		return []byte(prefix + sep + enhancedMenuRoutes + content[loc[0]:]), nil
+	case "js/auth/home.js":
+		if strings.Count(content, homeDualSimOld) != 1 {
+			return nil, errors.New("原厂 home.js 双卡状态校验结构异常")
+		}
+		return []byte(strings.Replace(content, homeDualSimOld, homeDualSimNew, 1)), nil
 	default:
 		return nil, errors.New("不支持的原厂网页补丁目标: " + name)
 	}
@@ -792,15 +800,41 @@ func extractSafeTarGz(archivePath, destDir string) error {
 	return nil
 }
 
+func isKnownStockWebAsset(name string) bool {
+	for _, a := range stockWebAssets {
+		if a == name {
+			return true
+		}
+	}
+	for _, a := range optionalStockWebAssets {
+		if a == name {
+			return true
+		}
+	}
+	return false
+}
+
+func orderedStockAssets(expected map[string]string) []string {
+	out := make([]string, 0, len(stockWebAssets)+len(optionalStockWebAssets))
+	out = append(out, stockWebAssets...)
+	for _, name := range optionalStockWebAssets {
+		if _, ok := expected[name]; ok {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func (a *App) locateStockWebDir(expected map[string]string) (string, error) {
 	candidates := []string{}
 	if a.stockWebDir != "" {
 		candidates = append(candidates, a.stockWebDir)
 	}
 	candidates = append(candidates, filepath.Join(a.tempBaseDir(), "u60-stock-web"))
+	assets := orderedStockAssets(expected)
 	for _, dir := range candidates {
 		ok := true
-		for _, name := range stockWebAssets {
+		for _, name := range assets {
 			b, err := os.ReadFile(filepath.Join(dir, name))
 			if err != nil || sha(b) != expected[name] {
 				ok = false
@@ -831,13 +865,29 @@ func (a *App) loadFactoryWebHashes(variant, stageDir string) (map[string]string,
 			continue
 		}
 		out := map[string]string{}
+		valid := true
 		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
 			parts := strings.SplitN(strings.TrimSpace(line), "  ", 2)
-			if len(parts) == 2 && hex64Re.MatchString(parts[0]) {
-				out[parts[1]] = parts[0]
+			if len(parts) != 2 || !hex64Re.MatchString(parts[0]) || !isKnownStockWebAsset(parts[1]) {
+				valid = false
+				break
+			}
+			out[parts[1]] = parts[0]
+		}
+		if !valid {
+			continue
+		}
+		allRequired := true
+		for _, req := range stockWebAssets {
+			if _, ok := out[req]; !ok {
+				allRequired = false
+				break
 			}
 		}
-		if len(out) == len(stockWebAssets) {
+		if allRequired {
 			return out, nil
 		}
 	}
@@ -884,7 +934,7 @@ func (a *App) stageCompanionSlot(spec CompanionSpec, archiveFile, variant string
 			return "", err
 		}
 	}
-	for _, asset := range stockWebAssets {
+	for _, asset := range orderedStockAssets(expectedHashes) {
 		raw, err := os.ReadFile(filepath.Join(stockDir, asset))
 		if err != nil {
 			return "", err

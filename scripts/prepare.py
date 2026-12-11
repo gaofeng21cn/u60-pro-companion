@@ -4,13 +4,16 @@ import argparse,datetime,gzip,hashlib,io,json,pathlib,re,shutil,subprocess,tarfi
 ROOT=pathlib.Path(__file__).resolve().parent
 FIRMWARE={b'BD_FLYMODEMMU5250V1.0.0B28':'B28',b'BD_CNMU5250V1.0.0B31':'B31'}
 ENHANCED_ROUTES='{hash:"#u60_enhanced",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_network",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_clash",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_tailscale",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_device",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_more",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1},{hash:"#u60_enhanced_esim",path:"auth/u60-enhanced",requireLogin:!0,checkSIMStatus:!1}'
+HOME_SIM_OLD='"sim ready"!=w.sim_states){var b=t.getPinData();r.page(function(e){var t=e.sim_states;return"sim undetected"==t?r.pageState.NO_SIM:"wait pin"==t?r.pageState.WAIT_PIN:"wait puk"!=t&&0!=e.pinnumber||0==e.puknumber?0==e.puknumber||"sim destroy"==t?r.pageState.PUK_LOCKED:void location.reload():r.pageState.WAIT_PUK}(b))}'
+HOME_SIM_NEW='"sim ready"!=("2"==w.simcard_active_slot_temp?w.sim2_states:w.sim_states)){var b=t.getPinData();r.page(function(e){var a="2"==e.current_sim_slot||"2"==w.simcard_active_slot_temp,t=a?e.sim2_states:e.sim_states,n=a?e.sim2_pinnumber:e.pinnumber,u=a?e.sim2_puknumber:e.puknumber;return"sim ready"==t||""==t?r.pageState.OK:"sim undetected"==t?r.pageState.NO_SIM:"wait pin"==t?r.pageState.WAIT_PIN:"wait puk"!=t&&0!=n||0==u?0==u||"sim destroy"==t?r.pageState.PUK_LOCKED:r.pageState.OK:r.pageState.WAIT_PUK}(b))}'
 WEB={'index.html':('<ul class="main-navigation-list">','<ul class="main-navigation-list">\n<li class="navigation-drawer -u60-enhanced"><div class="label"><a href="#" class="parent-link">增强功能</a></div><ul class="sub-navigation sub-hide"><li class="nav"><a href="#u60_enhanced" class="children-link">总览</a></li><li class="nav"><a href="#u60_enhanced_network" class="children-link">网络</a></li><li class="nav"><a href="#u60_enhanced_clash" class="children-link">代理</a></li><li class="nav"><a href="#u60_enhanced_tailscale" class="children-link">组网</a></li><li class="nav"><a href="#u60_enhanced_device" class="children-link">电源</a></li><li class="nav"><a href="#u60_enhanced_more" class="children-link">工具</a></li><li class="nav"><a href="#u60_enhanced_esim" class="children-link">eSIM</a></li></ul></li>'),
- 'js/main.js':('require.config({paths:','require.config({urlArgs:"u60=20261012-esim-3",paths:'),
- 'js/config/ufi/U60Pro/menu.js':('return[','return['+ENHANCED_ROUTES+',')}
+ 'js/main.js':('require.config({paths:','require.config({urlArgs:"u60=20261211-dualsim-1",paths:'),
+ 'js/config/ufi/U60Pro/menu.js':('return[','return['+ENHANCED_ROUTES+','),
+ 'js/auth/home.js':(HOME_SIM_OLD,HOME_SIM_NEW)}
 def sha(data):return hashlib.sha256(data).hexdigest()
-def patch_web(name,data,expected,cache_tag='20261012-esim-3'):
+def patch_web(name,data,expected,cache_tag='20261211-dualsim-1'):
  if sha(data)!=expected:raise ValueError('Factory web fingerprint mismatch: '+name)
- clean_tag=re.sub(r'[^A-Za-z0-9._-]','-',cache_tag or '20261012-esim-3')
+ clean_tag=re.sub(r'[^A-Za-z0-9._-]','-',cache_tag or '20261211-dualsim-1')
  text=data.decode('utf-8');old,new=WEB[name]
  if name=='js/main.js':new=f'require.config({{urlArgs:"u60={clean_tag}",paths:'
  if text.count(old)!=1:raise ValueError('Unexpected factory web layout')
@@ -77,17 +80,17 @@ def main():
  if not variant:p.error('Only the verified mainland B28 and B31 firmware is supported')
  imei=subprocess.check_output(adb+['sh','-c',"ubus -t 5 call zwrt_web device_info '{}' | jsonfilter -e '@.imei'"],timeout=15).strip()
  if not re.fullmatch(rb'[0-9]{15}',imei):p.error('Cannot bind package to a valid device identity')
+ release_time=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S')
  stock={}
  web_manifest=ROOT/('factory-web.sha256' if variant=='B28' else 'factory-web-B31.sha256')
  for line in web_manifest.read_text().splitlines():
   h,n=line.split('  ',1)
   if n not in WEB:raise ValueError('Unexpected web source')
-  stock[n]=patch_web(n,subprocess.check_output(adb+['cat','/usr/zte_web/web/'+n],timeout=15),h)
+  stock[n]=patch_web(n,subprocess.check_output(adb+['cat','/usr/zte_web/web/'+n],timeout=15),h,cache_tag=release_time)
  output=a.output.resolve();shutil.copytree(ROOT/'installer',output);output.chmod(0o700)
  try:
   data_root=output/'payload/data'
   write(output,'FACTORY-SHA256SUMS',(ROOT/('FACTORY-SHA256SUMS' if variant=='B28' else 'FACTORY-SHA256SUMS-B31')).read_bytes())
-  release_time=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S')
   write(output,'RELEASE-ID',('u60-pro-'+variant+'-'+release_time+'\n').encode())
   write(output,'TARGET-IDENTITY-SHA256',(sha(b'u60-imei-v1:'+imei)+'\n').encode())
   write(data_root/'u60-web','factory.sha256',web_manifest.read_bytes())

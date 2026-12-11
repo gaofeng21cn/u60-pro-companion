@@ -267,6 +267,7 @@ def test_manifest_builder_and_offline_hot_update(tmp: pathlib.Path, go_bin: str)
         'index.html': b'<html><head></head><body><ul class="main-navigation-list"><li class="home"></li></ul><script data-main="js/main"></script></body></html>',
         'js/main.js': b'require.config({paths:{app:"auth/app"}});',
         'js/config/ufi/U60Pro/menu.js': b'define(function(){return[{hash:"#home",path:"home"}]});',
+        'js/auth/home.js': b'if("sim ready"!=w.sim_states){var b=t.getPinData();r.page(function(e){var t=e.sim_states;return"sim undetected"==t?r.pageState.NO_SIM:"wait pin"==t?r.pageState.WAIT_PIN:"wait puk"!=t&&0!=e.pinnumber||0==e.puknumber?0==e.puknumber||"sim destroy"==t?r.pageState.PUK_LOCKED:void location.reload():r.pageState.WAIT_PUK}(b))}',
     }
     hash_lines = []
     for rel, content in stock_files.items():
@@ -357,6 +358,8 @@ def test_manifest_builder_and_offline_hot_update(tmp: pathlib.Path, go_bin: str)
     assert 'u60=0.2.5' in patched_index and '#u60_enhanced_more' in patched_index
     patched_menu = (sim_data / 'u60-web' / 'public' / 'js' / 'config' / 'ufi' / 'U60Pro' / 'menu.js').read_text(encoding='utf-8')
     assert patched_menu.index('#home') < patched_menu.index('#u60_enhanced'), patched_menu
+    patched_home = (sim_data / 'u60-web' / 'public' / 'js' / 'auth' / 'home.js').read_text(encoding='utf-8')
+    assert 'sim2_states' in patched_home and 'location.reload' not in patched_home, patched_home
     assert (sim_data / 'u60-web' / 'mount.sh').is_file()
     assert 'normalize_public_permissions' in (sim_data / 'u60-web' / 'mount.sh').read_text(encoding='utf-8')
     for must_755 in (
