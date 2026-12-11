@@ -297,6 +297,24 @@ if a[:3]==['link','set','dev'] and 'master' in a:(r/'sys/class/net'/a[3]/'master
         (net/'route').write_text(original);(net/'ipv6_route').write_text('')
         self.assertNotEqual(self.run_role('idle-ready','LAN').returncode,0)
 
+    def test_intent_switch_during_dhcp_probe_preserves_switching_phase(self):
+        self.adapter()
+        (self.panel / 'usb-role').write_text('AUTO\n')
+        # First reconcile records attachment and starts debounce
+        self.run_role('reconcile')
+        (self.root / 'proc/uptime').write_text('210.0 0')
+        # Simulate user switching intent to LAN + phase SWITCHING while udhcpc is probing
+        self.cmd('udhcpc', '''#!/bin/sh
+touch "$TEST_ROOT/probed"
+printf 'LAN\\n' > "$TEST_ROOT/data/u60-panel/usb-role"
+printf 'SWITCHING\\n' > "$TEST_ROOT/tmp/u60-usb-role/phase"
+exit 1
+''')
+        r = self.run_role('reconcile')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.root / 'probed').exists())
+        self.assertEqual((self.root / 'tmp/u60-usb-role/phase').read_text().strip(), 'SWITCHING')
+
 
 if __name__=='__main__':
     unittest.main()

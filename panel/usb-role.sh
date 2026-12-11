@@ -298,6 +298,10 @@ reconcile() {
    export U60_USB_ATTACHMENT="$ident"
    "$UDHCPC" -f -q -n -i "$USB_IF" -t 3 -T 2 -s "$DHCP_EVENT" -p "$RUN/dhcp.pid" >/dev/null 2>&1 || true
    write_run probe_at "$(now)"
+   if [ "$(requested)" != AUTO ]; then
+    rm -f "$RUN/attachment" "$RUN/accepted"
+    return 0
+   fi
    if [ ! -e "$RUN/accepted" ]; then
     failure=$(cat "$RUN/phase")
     # Timeout is never evidence that a cable is a LAN client.
@@ -310,6 +314,8 @@ reconcile() {
  services_after_change
 }
 set_request() {
+ exec 6>"$RUN/set.lock"
+ flock 6 || { echo '{"ok":false,"message":"正在处理上一条网口切换请求，请稍后重试"}'; return 1; }
  if [ "$1" = AUTO ] && [ -f "$ROOT/relay-private/enabled" ];then echo '{"ok":false,"message":"请先断开Wi-Fi中继，再切换USB AUTO"}';return 2;fi
  case "${1:-}" in AUTO|LAN) ;; *) echo '{"ok":false,"message":"请选择 AUTO 或 LAN"}'; return 2;; esac
  if [ "$1" = AUTO ] && adapter_present && ! wan_supported; then echo '{"ok":false,"message":"此网卡仅开放 LAN；AUTO 尚未完成适配"}'; return 2; fi
@@ -324,7 +330,7 @@ set_request() {
  if [ "$1" = AUTO ]; then isolate_bridge || { echo '{"ok":false,"message":"网口隔离未就绪"}'; return 1; }; fi
  printf '%s\n' "$1" > "$ROOT/usb-role.$$" && mv "$ROOT/usb-role.$$" "$ROOT/usb-role" || return 1
  touch "$ROOT/usb-managed";rm -f "$RUN/suspended";phase SWITCHING
- if [ "$running" = 0 ];then "$SERVICE" start >/dev/null 2>&1 || :;fi
+ if [ "$running" = 0 ];then (exec 6>&-; "$SERVICE" start) >/dev/null 2>&1 || :;fi
  ready=0;n=0
  while [ "$n" -lt 10 ];do
   if "$SERVICE" running >/dev/null 2>&1;then ready=1;break;fi
@@ -332,11 +338,13 @@ set_request() {
  done
  if [ "$ready" = 0 ];then
   # Stop a late starting owner before undoing its requested state.
-  [ "$running" = 1 ] || "$SERVICE" stop >/dev/null 2>&1 || :
-  printf '%s\n' "$previous" > "$ROOT/usb-role.$$" && mv "$ROOT/usb-role.$$" "$ROOT/usb-role"
-  [ "$managed" = 1 ] || rm -f "$ROOT/usb-managed"
-  if [ "$previous" = LAN ] && [ "$(get zwrt_router.network.opms_wan_mode)" = PPP ];then release_bridge;fi
-  phase SERVICE_DOWN
+  [ "$running" = 1 ] || (exec 6>&-; "$SERVICE" stop) >/dev/null 2>&1 || :
+  if [ "$(requested)" = "$1" ]; then
+   printf '%s\n' "$previous" > "$ROOT/usb-role.$$" && mv "$ROOT/usb-role.$$" "$ROOT/usb-role"
+   [ "$managed" = 1 ] || rm -f "$ROOT/usb-managed"
+   if [ "$previous" = LAN ] && [ "$(get zwrt_router.network.opms_wan_mode)" = PPP ];then release_bridge;fi
+   phase SERVICE_DOWN
+  fi
   echo '{"ok":false,"message":"网口协调服务未启动，已恢复原选择；请重试"}';return 1
  fi
  echo '{"ok":true,"message":"协调服务已运行，选择已保存；实际接线与角色请看网口状态"}'
