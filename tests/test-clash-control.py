@@ -339,4 +339,97 @@ class Test(unittest.TestCase):
   (self.p/'reject').touch();self.assertFalse(self.call('clash.rule_add',type='DOMAIN',pattern='example.com',policy='DIRECT')['ok']);self.assertEqual((self.p/'config.yaml').read_text(),self.config)
  def test_reload_failure_rolls_back(self):
   API.reject=True;self.assertFalse(self.call('clash.rule_add',type='DOMAIN',pattern='example.com',policy='DIRECT')['ok']);self.assertEqual((self.p/'config.yaml').read_text(),self.config)
+ def test_ip_cidr_appends_no_resolve_and_strips_fourth_field_in_form(self):
+  self.assertTrue(self.call('clash.rule_add',type='IP-CIDR',pattern='203.0.113.1/32',policy='DIRECT')['ok'])
+  self.assertTrue(self.call('clash.rule_add',type='IP-CIDR6',pattern='2001:db8::/32',policy='DIRECT')['ok'])
+  txt=(self.p/'config.yaml').read_text()
+  self.assertIn('- IP-CIDR,203.0.113.1/32,DIRECT,no-resolve\n',txt)
+  self.assertIn('- IP-CIDR6,2001:db8::/32,DIRECT,no-resolve\n',txt)
+  items=self.call('state')['sections'][0]['items']
+  local_items=[i for i in items if i['id'].startswith('local-rule-')]
+  self.assertEqual(len(local_items),2)
+  for item in local_items:
+   policy_field=next(f for f in item['fields'] if f['key']=='policy')
+   self.assertEqual(policy_field['value'],'DIRECT')
+  self.assertTrue(self.call('clash.rule_edit',index=0,expected_rule='IP-CIDR,203.0.113.1/32,DIRECT,no-resolve',type='IP-CIDR',pattern='203.0.113.2/32',policy='REJECT',operation='save')['ok'])
+  txt=(self.p/'config.yaml').read_text()
+  self.assertIn('- IP-CIDR,203.0.113.2/32,REJECT,no-resolve\n',txt)
+ def _full_dns_config(self,with_user_sniffer=False):
+  sniffer_block=('sniffer:\n  enable: true\n  parse-pure-ip: false\n' if with_user_sniffer else '')
+  return (
+   'mode: rule\n'
+   'secret: "fixture-not-real"\n'
+   'dns:\n'
+   '  enable: true\n'
+   '  enhanced-mode: fake-ip\n'
+   '  fake-ip-filter:\n'
+   '    - \'*.lan\'\n'
+   '    - \'*.local\'\n'
+   '  default-nameserver: [223.5.5.5, 119.29.29.29]\n'
+   '  nameserver: [8.8.8.8, 1.1.1.1]\n'
+   '  nameserver-policy:\n'
+   '    \'rule-set:u60-cn-domain\': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]\n'
+   '    \'+.ts.net\': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]\n'
+   +sniffer_block+
+   'rules:\n'
+   '  - DOMAIN-SUFFIX,lan,DIRECT\n'
+   '  - MATCH,DIRECT\n'
+  )
+ def test_direct_domain_rules_sync_fakeip_dns_sniffer_and_flush_cache(self):
+  (self.p/'config.yaml').write_text(self._full_dns_config())
+  API.calls=[]
+  self.assertTrue(self.call('clash.rule_add',type='DOMAIN-SUFFIX',pattern='.example.org',policy='DIRECT')['ok'])
+  self.assertTrue(self.call('clash.rule_add',type='DOMAIN',pattern='desk.example.org',policy='DIRECT')['ok'])
+  self.assertTrue(self.call('clash.rule_add',type='DOMAIN-SUFFIX',pattern='proxy.example.org',policy='默认代理')['ok'])
+  # Adding a duplicate rule and a rule already present outside our block must not duplicate YAML keys.
+  self.assertTrue(self.call('clash.rule_add',type='DOMAIN-SUFFIX',pattern='example.org',policy='DIRECT')['ok'])
+  self.assertTrue(self.call('clash.rule_add',type='DOMAIN-SUFFIX',pattern='ts.net',policy='DIRECT')['ok'])
+  txt=(self.p/'config.yaml').read_text()
+  self.assertIn('    # U60-PANEL-FAKEIP-BEGIN\n',txt)
+  self.assertIn("    - '+.example.org'\n",txt)
+  self.assertIn("    - 'desk.example.org'\n",txt)
+  self.assertIn("    - '+.ts.net'\n",txt)
+  self.assertIn('    # U60-PANEL-FAKEIP-END\n',txt)
+  self.assertNotIn('proxy.example.org\'\n',txt.split('rules:\n',1)[0])
+  self.assertIn('    # U60-PANEL-DNS-BEGIN\n',txt)
+  self.assertIn("    '+.example.org': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]\n",txt)
+  self.assertIn("    'desk.example.org': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]\n",txt)
+  # +.example.org only emitted once in nameserver-policy, and +.ts.net is not duplicated.
+  policy_sec=txt.split('nameserver-policy:\n',1)[1].split('\nsniffer:\n',1)[0]
+  self.assertEqual(policy_sec.count("'+.example.org':"),1)
+  self.assertEqual(policy_sec.count("'+.ts.net':"),1)
+  self.assertIn('sniffer:\n  # U60-PANEL-SNIFFER-MANAGED\n  enable: true\n  parse-pure-ip: true\n',txt)
+  self.assertIn('  # U60-PANEL-SNIFFER-END\nrules:\n',txt)
+  self.assertIn(('PUT','/configs?force=true'),API.calls)
+  self.assertIn(('POST','/cache/dns/flush'),API.calls)
+  put_idx=[i for i,c in enumerate(API.calls) if c==('PUT','/configs?force=true')][-1]
+  flush_idx=[i for i,c in enumerate(API.calls) if c==('POST','/cache/dns/flush')][-1]
+  self.assertGreater(flush_idx,put_idx)
+  # Toggle off all direct domain rules removes managed fake-ip, dns policy, and sniffer blocks.
+  for idx,rule in [(0,'DOMAIN-SUFFIX,.example.org,DIRECT'),(1,'DOMAIN,desk.example.org,DIRECT'),(3,'DOMAIN-SUFFIX,example.org,DIRECT'),(4,'DOMAIN-SUFFIX,ts.net,DIRECT')]:
+   self.assertTrue(self.call('clash.rule_edit',index=idx,expected_rule=rule,operation='toggle')['ok'])
+  txt=(self.p/'config.yaml').read_text()
+  self.assertNotIn('U60-PANEL-FAKEIP',txt)
+  self.assertNotIn('U60-PANEL-DNS',txt)
+  self.assertNotIn('U60-PANEL-SNIFFER-MANAGED',txt)
+  self.assertIn("    - '*.lan'\n",txt)
+  self.assertIn("    '+.ts.net': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]\n",txt)
+ def test_user_sniffer_preserved_and_errors_rollback_all_blocks(self):
+  base=self._full_dns_config(with_user_sniffer=True)
+  (self.p/'config.yaml').write_text(base)
+  self.assertTrue(self.call('clash.rule_add',type='DOMAIN-SUFFIX',pattern='example.org',policy='DIRECT')['ok'])
+  txt=(self.p/'config.yaml').read_text()
+  self.assertIn('parse-pure-ip: false\n',txt)
+  self.assertNotIn('U60-PANEL-SNIFFER-MANAGED',txt)
+  self.assertTrue(self.call('clash.rule_edit',index=0,expected_rule='DOMAIN-SUFFIX,example.org,DIRECT',operation='delete')['ok'])
+  self.assertIn('parse-pure-ip: false\n',txt)
+  # Validation failure and reload failure must preserve the full multi-block config byte-for-byte.
+  snap=(self.p/'config.yaml').read_text()
+  (self.p/'reject').touch()
+  self.assertFalse(self.call('clash.rule_add',type='DOMAIN',pattern='fail.example.org',policy='DIRECT')['ok'])
+  self.assertEqual((self.p/'config.yaml').read_text(),snap)
+  (self.p/'reject').unlink()
+  API.reject=True
+  self.assertFalse(self.call('clash.rule_add',type='DOMAIN',pattern='fail.example.org',policy='DIRECT')['ok'])
+  self.assertEqual((self.p/'config.yaml').read_text(),snap)
 if __name__=='__main__':unittest.main()
