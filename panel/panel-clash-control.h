@@ -152,6 +152,7 @@ static void cc_rule_fields(cJSON *item,const char *rule,cJSON *proxies) {
  char *type=copy,*pattern=strchr(copy,','),*policy=NULL;
  if(pattern){*pattern++=0;policy=strchr(pattern,',');if(policy)*policy++=0;}
  if(!pattern||!policy)return;
+ char *opt=strchr(policy,',');if(opt)*opt=0;
  cJSON *fields=cJSON_CreateArray();cJSON_AddItemToObject(item,"fields",fields);
  cJSON *f=cc_field(fields,"type","规则类型",type,"choice"),*choices=cJSON_CreateArray();cJSON_AddItemToObject(f,"choices",choices);
  cc_option(choices,"域名后缀","DOMAIN-SUFFIX");cc_option(choices,"完整域名","DOMAIN");cc_option(choices,"IPv4 网段","IP-CIDR");cc_option(choices,"IPv6 网段","IP-CIDR6");
@@ -190,6 +191,221 @@ static int cc_persist_mode(const char *mode) {
 static int cc_reload(void) {
  cJSON *b=cJSON_CreateObject();cJSON_AddStringToObject(b,"path",CC_CONFIG);int ok=cc_write("PUT","/configs?force=true",b);cJSON_Delete(b);return ok;
 }
+#define CC_MAX_LOCAL_RULES 100
+static int cc_direct_domain_pattern(const char *rule,char *out,size_t outsz) {
+ if(!rule||!out||outsz<4)return 0;
+ char copy[512];
+ if(snprintf(copy,sizeof(copy),"%s",rule)>=(int)sizeof(copy))return 0;
+ char *type=copy,*pattern=strchr(copy,','),*policy=NULL;
+ if(!pattern)return 0;
+ *pattern++=0;
+ policy=strchr(pattern,',');
+ if(!policy)return 0;
+ *policy++=0;
+ char *opt=strchr(policy,',');
+ if(opt)*opt=0;
+ if(strcmp(policy,"DIRECT")!=0)return 0;
+ int is_suffix=!strcmp(type,"DOMAIN-SUFFIX");
+ if(!is_suffix&&strcmp(type,"DOMAIN")!=0)return 0;
+ while(*pattern=='.')pattern++;
+ if(!*pattern)return 0;
+ for(const unsigned char *p=(const unsigned char *)pattern;*p;p++){
+  if(*p<=32||*p==','||*p=='#'||*p=='\''||*p=='"'||*p=='\\')return 0;
+ }
+ int n=snprintf(out,outsz,"%s%s",is_suffix?"+.":"",pattern);
+ return n>0&&(size_t)n<outsz;
+}
+static const char *cc_find_top_key(const char *cfg,const char *key_nl) {
+ size_t klen=strlen(key_nl);
+ if(!strncmp(cfg,key_nl,klen))return cfg;
+ size_t cap=klen+2;
+ char *needle=malloc(cap);
+ if(!needle)return NULL;
+ needle[0]='\n';memcpy(needle+1,key_nl,klen+1);
+ const char *hit=strstr(cfg,needle);
+ free(needle);
+ return hit?hit+1:NULL;
+}
+static const char *cc_find_section_end(const char *start) {
+ const char *p=start;
+ while(*p){
+  const char *nl=strchr(p,'\n');
+  const char *next=nl?nl+1:p+strlen(p);
+  unsigned char c=(unsigned char)*p;
+  if(c!='\0'&&c!=' '&&c!='\t'&&c!='#'&&c!='\n'&&c!='\r')return p;
+  if(!nl)return next;
+  p=next;
+ }
+ return p;
+}
+static const char *cc_find_dns_subkey(const char *cfg,const char *subkey_nl,const char **dns_end_out) {
+ const char *dns=cc_find_top_key(cfg,"dns:\n");
+ if(!dns)return NULL;
+ const char *dns_body=dns+5;
+ const char *dns_end=cc_find_section_end(dns_body);
+ if(dns_end_out)*dns_end_out=dns_end;
+ size_t klen=strlen(subkey_nl);
+ const char *scan=dns+4;
+ const char *hit=strstr(scan,subkey_nl);
+ if(!hit||hit>=dns_end)return NULL;
+ const char *ins=hit+klen;
+ return ins<=dns_end?ins:NULL;
+}
+static const char *cc_find_subkey_end(const char *sub_start,const char *dns_end) {
+ const char *p=sub_start;
+ while(p<dns_end){
+  const char *nl=strchr(p,'\n');
+  const char *next=(nl&&nl<dns_end)?nl+1:dns_end;
+  if(p+2<dns_end&&p[0]==' '&&p[1]==' '){
+   unsigned char c=(unsigned char)p[2];
+   if(c!=' '&&c!='\t'&&c!='#'&&c!='\n'&&c!='\r')return p;
+  }
+  p=next;
+ }
+ return dns_end;
+}
+static int cc_find_marked_block(const char *sub_start,const char *sub_end,const char *begin_mk,const char *end_mk,const char **blk_begin,const char **blk_end) {
+ *blk_begin=NULL;*blk_end=NULL;
+ size_t blen=strlen(begin_mk),elen=strlen(end_mk);
+ const char *b=strstr(sub_start,begin_mk);
+ if(b&&b>=sub_end)b=NULL;
+ const char *e=strstr(sub_start,end_mk);
+ if(e&&e>=sub_end)e=NULL;
+ if((b&&!e)||(!b&&e))return 0;
+ if(b&&e){
+  if(e<b+blen)return 0;
+  *blk_begin=b;
+  *blk_end=e+elen;
+ }
+ return 1;
+}
+static int cc_replace_span(char **buf,const char *from,const char *to,const char *ins) {
+ size_t prefix=(size_t)(from-*buf),inslen=strlen(ins),suffix=strlen(to);
+ char *out=malloc(prefix+inslen+suffix+1);
+ if(!out)return 0;
+ memcpy(out,*buf,prefix);
+ memcpy(out+prefix,ins,inslen);
+ memcpy(out+prefix+inslen,to,suffix+1);
+ free(*buf);
+ *buf=out;
+ return 1;
+}
+static int cc_policy_has_key(const char *sub_start,const char *sub_end,const char *skip_begin,const char *skip_end,const char *pat) {
+ size_t plen=strlen(pat);
+ const char *p=sub_start;
+ while(p<sub_end){
+  const char *nl=strchr(p,'\n');
+  const char *next=(nl&&nl<sub_end)?nl+1:sub_end;
+  if(skip_begin&&p>=skip_begin&&p<skip_end){p=next;continue;}
+  const char *q=p;
+  while(q<next&&(*q==' '||*q=='\t'))q++;
+  if(q<next&&*q!='#'&&*q!='\n'&&*q!='\r'){
+   size_t line_len=(size_t)(next-q);
+   if((line_len>plen+1&&!strncmp(q,pat,plen)&&q[plen]==':')||
+      (line_len>plen+3&&(q[0]=='\''||q[0]=='"')&&!strncmp(q+1,pat,plen)&&q[1+plen]==q[0]&&q[2+plen]==':')){
+    return 1;
+   }
+  }
+  p=next;
+ }
+ return 0;
+}
+static int cc_sync_direct_dns(char **cfg_ptr,cJSON *rules) {
+ char patterns[CC_MAX_LOCAL_RULES][260];
+ int npats=0;
+ cJSON *r;
+ cJSON_ArrayForEach(r,rules){
+  if(!cJSON_IsTrue(jget(r,"enabled")))continue;
+  char pat[260];
+  if(!cc_direct_domain_pattern(jstr(r,"rule"),pat,sizeof(pat)))continue;
+  int dup=0;
+  for(int i=0;i<npats;i++){if(!strcmp(patterns[i],pat)){dup=1;break;}}
+  if(!dup&&npats<CC_MAX_LOCAL_RULES){snprintf(patterns[npats],sizeof(patterns[npats]),"%s",pat);npats++;}
+ }
+ const char *dns_end=NULL;
+ const char *ins=cc_find_dns_subkey(*cfg_ptr,"\n  fake-ip-filter:\n",&dns_end);
+ int has_fakeip=ins!=NULL;
+ if(ins){
+  const char *sub_end=cc_find_subkey_end(ins,dns_end);
+  const char *blk_begin=NULL,*blk_end=NULL;
+  if(!cc_find_marked_block(ins,sub_end,"    # U60-PANEL-FAKEIP-BEGIN\n","    # U60-PANEL-FAKEIP-END\n",&blk_begin,&blk_end))return 0;
+  const char *span_start=blk_begin?blk_begin:ins;
+  const char *span_end=blk_begin?blk_end:ins;
+  if(npats>0){
+   size_t cap=(size_t)npats*280+128,used=0;
+   char *block=malloc(cap);
+   if(!block)return 0;
+   used+=(size_t)snprintf(block+used,cap-used,"    # U60-PANEL-FAKEIP-BEGIN\n");
+   for(int i=0;i<npats;i++)used+=(size_t)snprintf(block+used,cap-used,"    - '%s'\n",patterns[i]);
+   snprintf(block+used,cap-used,"    # U60-PANEL-FAKEIP-END\n");
+   int ok=cc_replace_span(cfg_ptr,span_start,span_end,block);
+   free(block);
+   if(!ok)return 0;
+  }else if(blk_begin){
+   if(!cc_replace_span(cfg_ptr,span_start,span_end,""))return 0;
+  }
+ }
+ dns_end=NULL;
+ ins=cc_find_dns_subkey(*cfg_ptr,"\n  nameserver-policy:\n",&dns_end);
+ if(ins){
+  const char *sub_end=cc_find_subkey_end(ins,dns_end);
+  const char *blk_begin=NULL,*blk_end=NULL;
+  if(!cc_find_marked_block(ins,sub_end,"    # U60-PANEL-DNS-BEGIN\n","    # U60-PANEL-DNS-END\n",&blk_begin,&blk_end))return 0;
+  const char *span_start=blk_begin?blk_begin:ins;
+  const char *span_end=blk_begin?blk_end:ins;
+  size_t cap=(size_t)npats*360+128,used=0;
+  char *block=malloc(cap);
+  if(!block)return 0;
+  int emitted=0;
+  used+=(size_t)snprintf(block+used,cap-used,"    # U60-PANEL-DNS-BEGIN\n");
+  for(int i=0;i<npats;i++){
+   if(cc_policy_has_key(ins,sub_end,blk_begin,blk_end,patterns[i]))continue;
+   used+=(size_t)snprintf(block+used,cap-used,"    '%s': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]\n",patterns[i]);
+   emitted++;
+  }
+  snprintf(block+used,cap-used,"    # U60-PANEL-DNS-END\n");
+  if(emitted>0){
+   int ok=cc_replace_span(cfg_ptr,span_start,span_end,block);
+   free(block);
+   if(!ok)return 0;
+  }else{
+   free(block);
+   if(blk_begin&&!cc_replace_span(cfg_ptr,span_start,span_end,""))return 0;
+  }
+ }
+ const char *sniffer=cc_find_top_key(*cfg_ptr,"sniffer:\n");
+ static const char managed_sniffer[]=
+  "sniffer:\n"
+  "  # U60-PANEL-SNIFFER-MANAGED\n"
+  "  enable: true\n"
+  "  parse-pure-ip: true\n"
+  "  override-destination: false\n"
+  "  sniff:\n"
+  "    HTTP:\n"
+  "      ports: [80]\n"
+  "    TLS:\n"
+  "      ports: [443]\n"
+  "  skip-domain:\n"
+  "    - 'Mijia Cloud'\n"
+  "    - '+.push.apple.com'\n"
+  "  # U60-PANEL-SNIFFER-END\n";
+ if(sniffer){
+  const char *sn_end=cc_find_section_end(sniffer+9);
+  const char *mgr=strstr(sniffer,"  # U60-PANEL-SNIFFER-MANAGED\n");
+  if(mgr&&mgr<sn_end){
+   const char *mgr_end=strstr(mgr,"  # U60-PANEL-SNIFFER-END\n");
+   if(!mgr_end||mgr_end>=sn_end)return 0;
+   if(npats==0){
+    if(!cc_replace_span(cfg_ptr,sniffer,sn_end,""))return 0;
+   }
+  }
+ }else if(has_fakeip&&npats>0){
+  const char *rules_key=cc_find_top_key(*cfg_ptr,"rules:\n");
+  if(!rules_key)return 0;
+  if(!cc_replace_span(cfg_ptr,rules_key,rules_key,managed_sniffer))return 0;
+ }
+ return 1;
+}
 static int cc_save_rules(cJSON *rules) {
  char *old=cc_readfile(CC_CONFIG);if(!old)return 0;
  char *rules_start=!strncmp(old,"rules:\n",7)?old:strstr(old,"\nrules:\n");if(!rules_start){free(old);return 0;}if(*rules_start=='\n')rules_start++;
@@ -200,6 +416,7 @@ static int cc_save_rules(cJSON *rules) {
  size_t used=(size_t)(insert-old);memcpy(next,old,used);used+=snprintf(next+used,cap-used,"  # U60-PANEL-RULES-BEGIN\n");
  cJSON *r;cJSON_ArrayForEach(r,rules)used+=snprintf(next+used,cap-used,"  %s%s\n",cJSON_IsTrue(jget(r,"enabled"))?"- ":"# off - ",jstr(r,"rule"));
  snprintf(next+used,cap-used,"  # U60-PANEL-RULES-END\n%s",tail);
+ if(!cc_sync_direct_dns(&next,rules)){free(next);free(old);return 0;}
  const char *tmp=CC_ROOT "/.panel-check.yaml";int ok=cc_atomic(tmp,next);
  char *argv[]={CC_ROOT "/mihomo","-t","-d",CC_ROOT,"-f",(char*)tmp,NULL};
  /* Validation success is the exit status, not the length of progress output.
@@ -207,6 +424,7 @@ static int cc_save_rules(cJSON *rules) {
  if(ok)ok=run_cmd(argv[0],argv,NULL,NULL,1);
  if(ok)ok=cc_atomic(CC_CONFIG,next);
  if(ok&&!cc_reload()){cc_atomic(CC_CONFIG,old);cc_reload();ok=0;}
+ if(ok)(void)cc_write("POST","/cache/dns/flush",NULL);
  unlink(tmp);free(next);free(old);return ok;
 }
 static int cc_safe_token(const char *s,size_t max) {
@@ -668,8 +886,9 @@ static cJSON *cc_action_inner(const char *action,const cJSON *args) {
   else if(edit&&(!strcmp(op,"up")||!strcmp(op,"down"))){int dst=idx+(!strcmp(op,"up")?-1:1);if(dst>=0&&dst<count){j=cJSON_DetachItemFromArray(rules,idx);cJSON_InsertItemInArray(rules,dst,j);}}
   else {
    const char *type=jstr(args,"type"),*pattern=jstr(args,"pattern"),*policy=jstr(args,"policy");
-   if((strcmp(type,"DOMAIN")&&strcmp(type,"DOMAIN-SUFFIX")&&strcmp(type,"IP-CIDR")&&strcmp(type,"IP-CIDR6"))||!cc_safe_token(pattern,240)||!cc_safe_token(policy,160)){cJSON_Delete(rules);return reply(0,"规则格式无效");}
-   char line[512];snprintf(line,sizeof(line),"%s,%s,%s",type,pattern,policy);j=cJSON_CreateObject();cJSON_AddStringToObject(j,"rule",line);cJSON_AddBoolToObject(j,"enabled",edit?cJSON_IsTrue(jget(cJSON_GetArrayItem(rules,idx),"enabled")):1);
+   int is_cidr=!strcmp(type,"IP-CIDR")||!strcmp(type,"IP-CIDR6");
+   if((!is_cidr&&strcmp(type,"DOMAIN")&&strcmp(type,"DOMAIN-SUFFIX"))||!cc_safe_token(pattern,240)||!cc_safe_token(policy,160)){cJSON_Delete(rules);return reply(0,"规则格式无效");}
+   char line[512];snprintf(line,sizeof(line),is_cidr?"%s,%s,%s,no-resolve":"%s,%s,%s",type,pattern,policy);j=cJSON_CreateObject();cJSON_AddStringToObject(j,"rule",line);cJSON_AddBoolToObject(j,"enabled",edit?cJSON_IsTrue(jget(cJSON_GetArrayItem(rules,idx),"enabled")):1);
    if(edit)cJSON_ReplaceItemInArray(rules,idx,j);else cJSON_AddItemToArray(rules,j);
   }
   ok=cc_save_rules(rules);cJSON_Delete(rules);

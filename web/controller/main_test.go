@@ -786,3 +786,105 @@ func TestTailscaleStateReturnsStoppedWhenDaemonParked(t *testing.T) {
 		t.Fatalf("unexpected stopped state payload: %#v", r)
 	}
 }
+
+func TestSubscriptionSavePreservesDirectDnsAndSnifferBlocks(t *testing.T) {
+	dir := t.TempDir()
+	richCfg := `mode: rule
+secret: "private-test-secret"
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-filter:
+    # U60-PANEL-FAKEIP-BEGIN
+    - '+.example.org'
+    # U60-PANEL-FAKEIP-END
+    - '*.lan'
+  direct-nameserver: [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]
+  nameserver: [8.8.8.8, 1.1.1.1]
+  nameserver-policy:
+    # U60-PANEL-DNS-BEGIN
+    '+.example.org': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]
+    # U60-PANEL-DNS-END
+    'rule-set:u60-cn-domain': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]
+proxy-providers:
+  old:
+    type: http
+    url: "https://provider.invalid/sub?token=private-test-token"
+    interval: 1800
+    path: ./proxy_provider/old.yaml
+proxy-groups:
+  - name: Main
+    type: select
+    proxies: [Old, DIRECT]
+  - name: Old
+    type: select
+    use: [old]
+sniffer:
+  # U60-PANEL-SNIFFER-MANAGED
+  enable: true
+  parse-pure-ip: true
+  override-destination: false
+  sniff:
+    HTTP:
+      ports: [80]
+    TLS:
+      ports: [443]
+  skip-domain:
+    - 'Mijia Cloud'
+    - '+.push.apple.com'
+  # U60-PANEL-SNIFFER-END
+rules:
+  # U60-PANEL-RULES-BEGIN
+  - DOMAIN-SUFFIX,example.org,DIRECT
+  - IP-CIDR,203.0.113.1/32,DIRECT,no-resolve
+  # U60-PANEL-RULES-END
+  - MATCH,Main
+`
+	os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(richCfg), 0600)
+	a := &App{root: dir}
+	a.validate = func(p string) error {
+		b, e := os.ReadFile(p)
+		if e != nil {
+			return e
+		}
+		var doc map[string]any
+		return yaml.Unmarshal(b, &doc)
+	}
+	a.reload = func() error { return nil }
+	a.testAPI = func(method, path string, d any) (M, error) {
+		if path == "/proxies" {
+			return M{"proxies": M{"Main": M{"type": "Selector", "all": []any{"Old", "DIRECT"}, "now": "Old"}, "Old": M{"type": "Selector", "all": []any{"leaf"}, "now": "leaf"}}}, nil
+		}
+		if strings.HasPrefix(path, "/providers/proxies/") {
+			return M{"proxies": []any{M{"name": "leaf"}}}, nil
+		}
+		return M{}, nil
+	}
+	old, _, _ := a.config()
+	r := a.saveSubscription(M{"name": "New provider", "url": "https://new.invalid/sub?token=new-test-token", "interval": "3600", "destination": "Main", "revision": sha(old)})
+	if !boolv(r["ok"]) {
+		t.Fatal(r)
+	}
+	b, root, e := a.config()
+	if e != nil {
+		t.Fatal(e)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal(b, &parsed); err != nil {
+		t.Fatalf("saved config YAML parse error: %v", err)
+	}
+	if !bytes.Contains(b, []byte("U60-PANEL-FAKEIP-BEGIN")) || !bytes.Contains(b, []byte("U60-PANEL-DNS-BEGIN")) || !bytes.Contains(b, []byte("U60-PANEL-SNIFFER-MANAGED")) {
+		t.Fatal("managed dns or sniffer blocks lost during saveSubscription")
+	}
+	if named(root, "sniffer") == nil || named(named(root, "dns"), "fake-ip-filter") == nil {
+		t.Fatal("sniffer or dns missing from parsed root")
+	}
+	exampleCfg, err := os.ReadFile(filepath.Join("..", "..", "scripts", "portable", "config.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exampleDoc map[string]any
+	if err := yaml.Unmarshal(exampleCfg, &exampleDoc); err != nil {
+		t.Fatalf("config.example.yaml invalid YAML: %v", err)
+	}
+}
