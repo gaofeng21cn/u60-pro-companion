@@ -45,6 +45,7 @@ type App struct {
 	testTrustRoots                    *TrustRootsFile
 	testDeviceEnv                     func() DeviceUpdateEnv
 	testHealthVerify                  func(map[string]bool) error
+	testLookupIPv4                    func(context.Context, string) ([]string, error)
 }
 
 func fail(s string) M    { return M{"ok": false, "message": s} }
@@ -404,6 +405,12 @@ func (a *App) clashState() M {
 	rules, _ := a.api("GET", "/rules", nil)
 	out["rules"] = rules["rules"]
 	out["local_rules"] = localRules(b)
+	mHost, mDomain, mIP := mirrorDirectTarget(a.activeMirrorBase())
+	out["mirror_host"] = mHost
+	out["mirror_domain"] = mDomain
+	if mIP != "" {
+		out["mirror_ip"] = mIP
+	}
 	cs, _ := a.api("GET", "/connections", nil)
 	connections := []any{}
 	allCon := arr(cs["connections"])
@@ -929,6 +936,19 @@ func (a *App) diagnosePath() string {
 }
 func localRules(b []byte) []any {
 	out := []any{}
+	for _, entry := range parseLocalRuleEntries(b) {
+		out = append(out, M{"index": len(out), "rule": entry.rule, "enabled": entry.enabled})
+	}
+	return out
+}
+
+type localRuleEntry struct {
+	rule    string
+	enabled bool
+}
+
+func parseLocalRuleEntries(b []byte) []localRuleEntry {
+	out := []localRuleEntry{}
 	active := false
 	for _, line := range strings.Split(string(b), "\n") {
 		if line == "  # U60-PANEL-RULES-BEGIN" {
@@ -948,10 +968,428 @@ func localRules(b []byte) []any {
 			if off {
 				prefix = 10
 			}
-			out = append(out, M{"index": len(out), "rule": line[prefix:], "enabled": on})
+			out = append(out, localRuleEntry{rule: line[prefix:], enabled: on})
 		}
 	}
 	return out
+}
+
+func isPublicIPv4(ip net.IP) bool {
+	v4 := ip.To4()
+	if v4 == nil {
+		return false
+	}
+	if !v4.IsGlobalUnicast() || v4.IsPrivate() || v4.IsLoopback() || v4.IsLinkLocalUnicast() || v4.IsLinkLocalMulticast() || v4.IsMulticast() || v4.IsUnspecified() {
+		return false
+	}
+	if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+		return false
+	}
+	if v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
+		return false
+	}
+	return true
+}
+
+func mirrorDirectTarget(rawBase string) (host, domain, ipLiteral string) {
+	rawBase = strings.TrimSpace(rawBase)
+	if rawBase == "" {
+		return "", "", ""
+	}
+	u, err := url.Parse(rawBase)
+	if err != nil {
+		return "", "", ""
+	}
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(u.Hostname())), ".")
+	if host == "" {
+		return "", "", ""
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if isPublicIPv4(ip) {
+			return host, "", ip.To4().String()
+		}
+		return "", "", ""
+	}
+	labels := strings.Split(host, ".")
+	if len(labels) < 2 {
+		return host, host, ""
+	}
+	for _, l := range labels {
+		if l == "" {
+			return "", "", ""
+		}
+	}
+	if len(labels) == 2 {
+		return host, host, ""
+	}
+	last := labels[len(labels)-1]
+	penult := labels[len(labels)-2]
+	if len(last) == 2 && (penult == "com" || penult == "net" || penult == "org" || penult == "gov" || penult == "edu" || penult == "co" || penult == "ac") && len(labels) >= 3 {
+		return host, strings.Join(labels[len(labels)-3:], "."), ""
+	}
+	return host, strings.Join(labels[len(labels)-2:], "."), ""
+}
+
+func (a *App) activeMirrorBase() string {
+	cfg := a.loadUpdateConfig()
+	return strings.TrimSpace(cfg.MirrorBase)
+}
+
+func (a *App) resolvePublicIPv4(host string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var raw []string
+	var err error
+	if a.testLookupIPv4 != nil {
+		raw, err = a.testLookupIPv4(ctx, host)
+	} else {
+		ips, lookupErr := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+		err = lookupErr
+		for _, ip := range ips {
+			raw = append(raw, ip.String())
+		}
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, 4)
+	for _, s := range raw {
+		ip := net.ParseIP(strings.TrimSpace(s))
+		if !isPublicIPv4(ip) {
+			continue
+		}
+		norm := ip.To4().String()
+		if !seen[norm] {
+			seen[norm] = true
+			out = append(out, norm)
+		}
+	}
+	sort.Strings(out)
+	if len(out) > 4 {
+		out = out[:4]
+	}
+	return out, err
+}
+
+func directDomainPattern(rule string) string {
+	parts := strings.Split(rule, ",")
+	if len(parts) < 3 || parts[2] != "DIRECT" {
+		return ""
+	}
+	isSuffix := parts[0] == "DOMAIN-SUFFIX"
+	if !isSuffix && parts[0] != "DOMAIN" {
+		return ""
+	}
+	pat := strings.TrimLeft(parts[1], ".")
+	if pat == "" || strings.ContainsAny(pat, " \t\r\n,'\"\\#") {
+		return ""
+	}
+	if isSuffix {
+		return "+." + pat
+	}
+	return pat
+}
+
+func findTopLevelKey(cfg, keyNL string) int {
+	if strings.HasPrefix(cfg, keyNL) {
+		return 0
+	}
+	idx := strings.Index(cfg, "\n"+keyNL)
+	if idx < 0 {
+		return -1
+	}
+	return idx + 1
+}
+
+func findSectionEnd(cfg string, bodyStart int) int {
+	pos := bodyStart
+	for pos < len(cfg) {
+		nl := strings.IndexByte(cfg[pos:], '\n')
+		next := len(cfg)
+		if nl >= 0 {
+			next = pos + nl + 1
+		}
+		c := cfg[pos]
+		if c != ' ' && c != '\t' && c != '#' && c != '\n' && c != '\r' {
+			return pos
+		}
+		pos = next
+	}
+	return len(cfg)
+}
+
+func findDNSSubkey(cfg, subkeyNL string) (ins int, dnsEnd int, ok bool) {
+	dnsIdx := findTopLevelKey(cfg, "dns:\n")
+	if dnsIdx < 0 {
+		return 0, 0, false
+	}
+	dnsEnd = findSectionEnd(cfg, dnsIdx+len("dns:\n"))
+	subIdx := strings.Index(cfg[dnsIdx+4:dnsEnd], subkeyNL)
+	if subIdx < 0 {
+		return 0, dnsEnd, false
+	}
+	ins = dnsIdx + 4 + subIdx + len(subkeyNL)
+	if ins > dnsEnd {
+		return 0, dnsEnd, false
+	}
+	return ins, dnsEnd, true
+}
+
+func findSubkeyEnd(cfg string, subStart, dnsEnd int) int {
+	pos := subStart
+	for pos < dnsEnd {
+		nl := strings.IndexByte(cfg[pos:dnsEnd], '\n')
+		next := dnsEnd
+		if nl >= 0 {
+			next = pos + nl + 1
+		}
+		if pos+2 < dnsEnd && cfg[pos] == ' ' && cfg[pos+1] == ' ' {
+			c := cfg[pos+2]
+			if c != ' ' && c != '\t' && c != '#' && c != '\n' && c != '\r' {
+				return pos
+			}
+		}
+		pos = next
+	}
+	return dnsEnd
+}
+
+func findMarkedSpan(s string, start, end int, beginMk, endMk string) (blkStart, blkEnd int, found, ok bool) {
+	sub := s[start:end]
+	b := strings.Index(sub, beginMk)
+	e := strings.Index(sub, endMk)
+	if (b >= 0) != (e >= 0) {
+		return 0, 0, false, false
+	}
+	if b >= 0 {
+		if e < b+len(beginMk) {
+			return 0, 0, false, false
+		}
+		return start + b, start + e + len(endMk), true, true
+	}
+	return start, start, false, true
+}
+
+func policyHasExternalKey(cfg string, subStart, subEnd, skipStart, skipEnd int, skipFound bool, pat string) bool {
+	pos := subStart
+	for pos < subEnd {
+		nl := strings.IndexByte(cfg[pos:subEnd], '\n')
+		next := subEnd
+		if nl >= 0 {
+			next = pos + nl + 1
+		}
+		if skipFound && pos >= skipStart && pos < skipEnd {
+			pos = next
+			continue
+		}
+		line := strings.TrimLeft(cfg[pos:next], " \t")
+		if line != "" && line[0] != '#' && line[0] != '\n' && line[0] != '\r' {
+			if strings.HasPrefix(line, pat+":") || strings.HasPrefix(line, "'"+pat+"':") || strings.HasPrefix(line, `"`+pat+`":`) {
+				return true
+			}
+		}
+		pos = next
+	}
+	return false
+}
+
+func syncDirectDNSAndSniffer(cfg string, rules []localRuleEntry) (string, error) {
+	seen := map[string]bool{}
+	patterns := make([]string, 0, len(rules))
+	for _, r := range rules {
+		if !r.enabled {
+			continue
+		}
+		pat := directDomainPattern(r.rule)
+		if pat != "" && !seen[pat] {
+			seen[pat] = true
+			patterns = append(patterns, pat)
+		}
+	}
+
+	ins, dnsEnd, hasFakeIP := findDNSSubkey(cfg, "\n  fake-ip-filter:\n")
+	if hasFakeIP {
+		subEnd := findSubkeyEnd(cfg, ins, dnsEnd)
+		b, e, found, ok := findMarkedSpan(cfg, ins, subEnd, "    # U60-PANEL-FAKEIP-BEGIN\n", "    # U60-PANEL-FAKEIP-END\n")
+		if !ok {
+			return "", errors.New("fake-ip-filter 标记不完整")
+		}
+		var block string
+		if len(patterns) > 0 {
+			var sb strings.Builder
+			sb.WriteString("    # U60-PANEL-FAKEIP-BEGIN\n")
+			for _, pat := range patterns {
+				sb.WriteString("    - '")
+				sb.WriteString(pat)
+				sb.WriteString("'\n")
+			}
+			sb.WriteString("    # U60-PANEL-FAKEIP-END\n")
+			block = sb.String()
+		}
+		if len(patterns) > 0 || found {
+			cfg = cfg[:b] + block + cfg[e:]
+		}
+	}
+
+	ins, dnsEnd, hasPolicy := findDNSSubkey(cfg, "\n  nameserver-policy:\n")
+	if hasPolicy {
+		subEnd := findSubkeyEnd(cfg, ins, dnsEnd)
+		b, e, found, ok := findMarkedSpan(cfg, ins, subEnd, "    # U60-PANEL-DNS-BEGIN\n", "    # U60-PANEL-DNS-END\n")
+		if !ok {
+			return "", errors.New("nameserver-policy 标记不完整")
+		}
+		var sb strings.Builder
+		sb.WriteString("    # U60-PANEL-DNS-BEGIN\n")
+		emitted := 0
+		for _, pat := range patterns {
+			if policyHasExternalKey(cfg, ins, subEnd, b, e, found, pat) {
+				continue
+			}
+			sb.WriteString("    '")
+			sb.WriteString(pat)
+			sb.WriteString("': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]\n")
+			emitted++
+		}
+		sb.WriteString("    # U60-PANEL-DNS-END\n")
+		if emitted > 0 {
+			cfg = cfg[:b] + sb.String() + cfg[e:]
+		} else if found {
+			cfg = cfg[:b] + cfg[e:]
+		}
+	}
+
+	const managedSniffer = "sniffer:\n" +
+		"  # U60-PANEL-SNIFFER-MANAGED\n" +
+		"  enable: true\n" +
+		"  parse-pure-ip: true\n" +
+		"  override-destination: false\n" +
+		"  sniff:\n" +
+		"    HTTP:\n" +
+		"      ports: [80]\n" +
+		"    TLS:\n" +
+		"      ports: [443]\n" +
+		"  skip-domain:\n" +
+		"    - 'Mijia Cloud'\n" +
+		"    - '+.push.apple.com'\n" +
+		"  # U60-PANEL-SNIFFER-END\n"
+	snIdx := findTopLevelKey(cfg, "sniffer:\n")
+	if snIdx >= 0 {
+		snEnd := findSectionEnd(cfg, snIdx+len("sniffer:\n"))
+		mgrIdx := strings.Index(cfg[snIdx:snEnd], "  # U60-PANEL-SNIFFER-MANAGED\n")
+		if mgrIdx >= 0 {
+			endIdx := strings.Index(cfg[snIdx+mgrIdx:snEnd], "  # U60-PANEL-SNIFFER-END\n")
+			if endIdx < 0 {
+				return "", errors.New("sniffer 标记不完整")
+			}
+			if len(patterns) == 0 {
+				cfg = cfg[:snIdx] + cfg[snEnd:]
+			}
+		}
+	} else if hasFakeIP && len(patterns) > 0 {
+		rulesIdx := findTopLevelKey(cfg, "rules:\n")
+		if rulesIdx < 0 {
+			return "", errors.New("配置缺少 rules")
+		}
+		cfg = cfg[:rulesIdx] + managedSniffer + cfg[rulesIdx:]
+	}
+	return cfg, nil
+}
+
+func writeLocalRuleEntries(cfg string, rules []localRuleEntry) (string, error) {
+	rulesIdx := findTopLevelKey(cfg, "rules:\n")
+	if rulesIdx < 0 {
+		return "", errors.New("配置缺少 rules")
+	}
+	insert := rulesIdx + len("rules:\n")
+	const beginMk = "  # U60-PANEL-RULES-BEGIN\n"
+	const endMk = "  # U60-PANEL-RULES-END\n"
+	b := strings.Index(cfg[insert:], beginMk)
+	e := strings.Index(cfg[insert:], endMk)
+	if (b >= 0) != (e >= 0) || b > 0 || (e >= 0 && e < len(beginMk)) {
+		return "", errors.New("本地规则标记不完整")
+	}
+	tail := insert
+	if b == 0 {
+		tail = insert + e + len(endMk)
+	}
+	var sb strings.Builder
+	sb.WriteString(cfg[:insert])
+	sb.WriteString(beginMk)
+	for _, r := range rules {
+		if r.enabled {
+			sb.WriteString("  - ")
+		} else {
+			sb.WriteString("  # off - ")
+		}
+		sb.WriteString(r.rule)
+		sb.WriteByte('\n')
+	}
+	sb.WriteString(endMk)
+	sb.WriteString(cfg[tail:])
+	return syncDirectDNSAndSniffer(sb.String(), rules)
+}
+
+func (a *App) directMirror() M {
+	old, _, e := a.config()
+	if e != nil {
+		return fail(e.Error())
+	}
+	host, domain, ipLit := mirrorDirectTarget(a.activeMirrorBase())
+	if host == "" {
+		return fail("当前未配置可用的 HTTPS 更新镜像源")
+	}
+	desired := make([]string, 0, 5)
+	if domain != "" {
+		desired = append(desired, fmt.Sprintf("DOMAIN-SUFFIX,%s,DIRECT", domain))
+	}
+	var ips []string
+	var lookupErr error
+	if ipLit != "" {
+		ips = []string{ipLit}
+	} else {
+		ips, lookupErr = a.resolvePublicIPv4(host)
+	}
+	for _, ip := range ips {
+		desired = append(desired, fmt.Sprintf("IP-CIDR,%s/32,DIRECT,no-resolve", ip))
+	}
+	if len(desired) == 0 {
+		return fail("无法解析镜像源地址，请检查网络")
+	}
+	entries := parseLocalRuleEntries(old)
+	for _, rule := range desired {
+		var legacy string
+		if strings.HasPrefix(rule, "IP-CIDR,") && strings.HasSuffix(rule, ",DIRECT,no-resolve") {
+			legacy = strings.TrimSuffix(rule, ",no-resolve")
+		}
+		matched := false
+		for i := range entries {
+			if entries[i].rule == rule || (legacy != "" && entries[i].rule == legacy) {
+				entries[i].rule = rule
+				entries[i].enabled = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			if len(entries) >= 100 {
+				return fail("最多保存 100 条本地规则")
+			}
+			entries = append(entries, localRuleEntry{rule: rule, enabled: true})
+		}
+	}
+	nextStr, err := writeLocalRuleEntries(string(old), entries)
+	if err != nil {
+		return fail(err.Error())
+	}
+	if err := a.apply(old, []byte(nextStr), nil); err != nil {
+		return fail(err.Error())
+	}
+	_, _ = a.api("POST", "/cache/dns/flush", nil)
+	msg := fmt.Sprintf("已为镜像源 %s 应用直连规则并同步 Fake-IP/国内解析：%s", host, strings.Join(desired, "；"))
+	if len(ips) == 0 && lookupErr != nil {
+		msg += "（公网 IPv4 暂未解析出，已写入域名直连）"
+	}
+	res := success(msg)
+	res["rules"] = desired
+	return res
 }
 
 // Replace only the selected top-level blocks, preserving every other byte,
@@ -1467,6 +1905,8 @@ func (a *App) dispatch(r Request) M {
 		return a.clashState()
 	case "web.clash.diagnose":
 		return a.clashDiagnose()
+	case "web.clash.direct_mirror":
+		return a.directMirror()
 	case "web.clash.select":
 		return a.selectProxy(r.Args)
 	case "web.clash.favorite":

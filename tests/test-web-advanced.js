@@ -147,6 +147,22 @@ advanced.render('clash', base, api);
 assert.strictEqual(advanced.intervalFor('clash'), 5000, 'connections view polls faster');
 subtabButton('节点').handlers.click();
 
+subtabButton('分流规则').handlers.click();
+const rulesWithMirror = advanced.render('clash', Object.assign({}, base, { mirror_host: 'dl.example.org', mirror_domain: 'example.org' }), api);
+const directMirrorBtn = findButton(rulesWithMirror, '一键直连镜像源');
+assert(directMirrorBtn, 'direct mirror button missing');
+directMirrorBtn.handlers.click();
+const dmAction = opened.pop();
+assert.strictEqual(dmAction.action, 'web.clash.direct_mirror');
+assert.strictEqual(dmAction.type, 'action');
+assert.strictEqual(dmAction.confirm, true);
+assert.strictEqual(dmAction.enabled, true);
+assert.deepStrictEqual(dmAction.args, {});
+assert(dmAction.reason && dmAction.reason.includes('dl.example.org'));
+const rulesNoMirror = advanced.render('clash', base, api);
+assert.strictEqual(findButton(rulesNoMirror, '一键直连镜像源'), null);
+subtabButton('节点').handlers.click();
+
 // Mode actions retain confirmation; selected mode cannot be submitted again.
 const modes=advanced.render('clash',base,api);
 assert.strictEqual(findButton(modes,'规则分流 · 当前').disabled,true);

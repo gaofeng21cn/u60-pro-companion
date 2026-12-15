@@ -79,6 +79,12 @@ define(['jquery','u60-web-model'],function($,m){
  function ruleFields(rule,data){var parts=(rule||'DOMAIN-SUFFIX,example.com,DIRECT').split(','),policies=[{label:'直连',value:'DIRECT'},{label:'拒绝',value:'REJECT'}].concat((data.groups||[]).map(g=>({label:g.name,value:g.name})));return [field('type','规则类型',parts[0],'choice',true,[{label:'域名后缀',value:'DOMAIN-SUFFIX'},{label:'完整域名',value:'DOMAIN'},{label:'IPv4 网段',value:'IP-CIDR'},{label:'IPv6 网段',value:'IP-CIDR6'}]),field('pattern','域名或网段',parts[1],'text',true),field('policy','处理方式',parts[2],'choice',true,policies)];}
  function rules(data,api){var box=card('规则管理'),body=n('div','u60-card-body').appendTo(box);body.append(n('p','u60-help','本地规则优先生效；直连域名会自动同步 Fake-IP 绕过与国内解析，IP 网段自动附带 no-resolve。下方可搜索完整运行规则；规则集中的条目由各规则集管理。'));
   body.append(sourceButton(api,'rule-providers','更新规则集'));body.append(button('＋ 添加本地规则',function(){api.open(form('添加分流规则','clash.rule_add',{},ruleFields(null,data)));},'u60-primary'));
+  var mirrorLabel=data.mirror_domain||data.mirror_host;
+  if(mirrorLabel){
+   var dm=act('一键直连镜像源','web.clash.direct_mirror',{},true);
+   dm.reason='将当前更新镜像（'+(data.mirror_host||mirrorLabel)+(data.mirror_domain&&data.mirror_host&&data.mirror_domain!==data.mirror_host?' → '+data.mirror_domain:'')+' 及其实时解析 IPv4）加入直连规则，并同步 Fake-IP 绕过与国内解析。';
+   body.append(button('一键直连镜像源',function(){api.open(dm);}));
+  }
   (data.local_rules||[]).forEach(function(r,index){var args={index:r.index,expected_rule:r.rule},line=n('div','u60-provider').append(n('strong','u60-rule-text',r.rule),n('span','u60-badge',r.enabled?'启用':'停用'));
    var actions=n('div','u60-inline-actions').append(button('编辑',function(){api.open(form('编辑规则','clash.rule_edit',args,ruleFields(r.rule,data)));}));[['toggle',r.enabled?'停用':'启用'],['up','上移'],['down','下移'],['delete','删除']].forEach(function(x){if(x[0]==='up'&&index===0||x[0]==='down'&&index===(data.local_rules||[]).length-1)return;actions.append(button(x[1],function(){api.open(act(x[1]+'规则','clash.rule_edit',Object.assign({},args,{operation:x[0]})));}));});body.append(line.append(actions));});
   body.append(n('h4','u60-subheading','完整运行规则'));var search=n('input','u60-input').attr({type:'search',placeholder:'搜索域名、网段、规则或策略组','aria-label':'搜索规则'}),list=n('div','u60-rule-list');body.append(search,list);
