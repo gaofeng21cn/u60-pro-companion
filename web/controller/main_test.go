@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -886,5 +887,132 @@ rules:
 	var exampleDoc map[string]any
 	if err := yaml.Unmarshal(exampleCfg, &exampleDoc); err != nil {
 		t.Fatalf("config.example.yaml invalid YAML: %v", err)
+	}
+}
+
+func TestDirectMirrorActionAndIdempotency(t *testing.T) {
+	dir := t.TempDir()
+	runtimeRoot := filepath.Join(dir, "runtime")
+	clashDir := filepath.Join(dir, "clash")
+	if err := os.MkdirAll(filepath.Join(runtimeRoot, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(clashDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtimeRoot, "state", "config.json"), []byte(`{"channel":"stable","policy":"smart","mirror_base":"https://dl.example.org","mirror_explicit":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseCfg := `mode: rule
+secret: "private-test-secret"
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-filter:
+    - '*.lan'
+  default-nameserver: [223.5.5.5, 119.29.29.29]
+  nameserver: [8.8.8.8, 1.1.1.1]
+  nameserver-policy:
+    'rule-set:u60-cn-domain': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]
+rules:
+  - DOMAIN-SUFFIX,lan,DIRECT
+  - MATCH,DIRECT
+`
+	if err := os.WriteFile(filepath.Join(clashDir, "config.yaml"), []byte(baseCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	a := &App{
+		root:        clashDir,
+		runtimeRoot: runtimeRoot,
+		validate: func(p string) error {
+			b, e := os.ReadFile(p)
+			if e != nil {
+				return e
+			}
+			var doc map[string]any
+			return yaml.Unmarshal(b, &doc)
+		},
+		reload: func() error {
+			calls = append(calls, "PUT /configs?force=true")
+			return nil
+		},
+		testAPI: func(method, path string, d any) (M, error) {
+			calls = append(calls, method+" "+path)
+			if path == "/proxies" {
+				return M{"proxies": M{}}, nil
+			}
+			return M{}, nil
+		},
+		testLookupIPv4: func(ctx context.Context, host string) ([]string, error) {
+			if host != "dl.example.org" {
+				t.Fatalf("unexpected lookup host: %s", host)
+			}
+			return []string{"198.18.0.71", "10.0.0.1", "203.0.113.10"}, nil
+		},
+	}
+
+	st := a.clashState()
+	if text(st["mirror_host"]) != "dl.example.org" || text(st["mirror_domain"]) != "example.org" {
+		t.Fatalf("unexpected clashState mirror metadata: %#v", st)
+	}
+
+	r := a.directMirror()
+	if !boolv(r["ok"]) {
+		t.Fatalf("directMirror failed: %#v", r)
+	}
+	saved, _, err := a.config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	txt := string(saved)
+	var doc map[string]any
+	if err := yaml.Unmarshal(saved, &doc); err != nil {
+		t.Fatalf("invalid YAML after directMirror: %v\n%s", err, txt)
+	}
+	for _, want := range []string{
+		"- DOMAIN-SUFFIX,example.org,DIRECT\n",
+		"- IP-CIDR,203.0.113.10/32,DIRECT,no-resolve\n",
+		"    # U60-PANEL-FAKEIP-BEGIN\n",
+		"    - '+.example.org'\n",
+		"    # U60-PANEL-DNS-BEGIN\n",
+		"    '+.example.org': [https://dns.alidns.com/dns-query, https://doh.pub/dns-query]\n",
+		"  # U60-PANEL-SNIFFER-MANAGED\n",
+	} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("missing %q in:\n%s", want, txt)
+		}
+	}
+	for _, forbid := range []string{"198.18.0.71", "10.0.0.1"} {
+		if strings.Contains(txt, forbid) {
+			t.Fatalf("non-public IP %q leaked into config:\n%s", forbid, txt)
+		}
+	}
+	if len(calls) == 0 || calls[len(calls)-1] != "POST /cache/dns/flush" {
+		t.Fatalf("expected final DNS cache flush, got calls=%v", calls)
+	}
+
+	// Second invocation stays idempotent without duplicate rules or YAML keys.
+	if r2 := a.directMirror(); !boolv(r2["ok"]) {
+		t.Fatalf("second directMirror failed: %#v", r2)
+	}
+	saved2, _, _ := a.config()
+	if strings.Count(string(saved2), "DOMAIN-SUFFIX,example.org,DIRECT") != 1 ||
+		strings.Count(string(saved2), "203.0.113.10/32") != 1 {
+		t.Fatalf("duplicate rules emitted on repeat call:\n%s", string(saved2))
+	}
+
+	// Cleared mirror refuses without modifying config.yaml.
+	if err := os.WriteFile(filepath.Join(runtimeRoot, "state", "config.json"), []byte(`{"channel":"stable","policy":"smart","mirror_base":"","mirror_explicit":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	beforeClear, _ := os.ReadFile(filepath.Join(clashDir, "config.yaml"))
+	rCleared := a.directMirror()
+	if boolv(rCleared["ok"]) {
+		t.Fatalf("expected failure when mirror is cleared, got %#v", rCleared)
+	}
+	afterClear, _ := os.ReadFile(filepath.Join(clashDir, "config.yaml"))
+	if !bytes.Equal(beforeClear, afterClear) {
+		t.Fatal("config.yaml modified when mirror is cleared")
 	}
 }

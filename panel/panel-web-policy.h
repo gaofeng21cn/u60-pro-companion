@@ -9,7 +9,7 @@ static int web_session_valid(const char *s) {
 }
 static int web_action_allowed(const char *s) {
  static const char *const names[]={"state","esim.state","esim.imei","esim.scan","esim.enable","esim.disable","esim.nickname","esim.download","esim.notifications","esim.delete",
- "web.clash.state","web.clash.diagnose","web.clash.subscription_save","web.clash.subscription_delete","web.clash.connection_close","web.clash.favorite","web.clash.mode","web.clash.autoselect","web.tailscale.state","web.tailscale.hostname","web.tailscale.routes","web.tailscale.netcheck",
+ "web.clash.state","web.clash.diagnose","web.clash.direct_mirror","web.clash.subscription_save","web.clash.subscription_delete","web.clash.connection_close","web.clash.favorite","web.clash.mode","web.clash.autoselect","web.tailscale.state","web.tailscale.hostname","web.tailscale.routes","web.tailscale.netcheck",
  "web.network.state","web.network.save",
  "update.state","update.config","update.check","update.apply","update.rollback","update.qualification",
  "web.update.state","web.update.config","web.update.check","web.update.apply","web.update.rollback","web.update.qualification",
