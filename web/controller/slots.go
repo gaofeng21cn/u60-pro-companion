@@ -2,12 +2,14 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -831,6 +833,11 @@ func (a *App) locateStockWebDir(expected map[string]string) (string, error) {
 		candidates = append(candidates, a.stockWebDir)
 	}
 	candidates = append(candidates, filepath.Join(a.tempBaseDir(), "u60-stock-web"))
+	if a.isLiveDeviceEnv() {
+		if _, err := os.Lstat("/usr/zte_web/web/u60-extension-version.txt"); err != nil {
+			candidates = append(candidates, "/usr/zte_web/web")
+		}
+	}
 	assets := orderedStockAssets(expected)
 	for _, dir := range candidates {
 		ok := true
@@ -1304,4 +1311,157 @@ func (a *App) pruneAllSlotFamilies() {
 		}
 		_ = os.Remove(upgBackups)
 	}
+}
+
+// reconcileCurrentCompanionWebAssets ensures all patched stock web assets
+// (including assets newly added in newer Companion releases, such as js/auth/home.js
+// when staged by an older binary) are present and aligned in both the active
+// Companion slot and the live overlay lowerdir.
+func (a *App) reconcileCurrentCompanionWebAssets(variant string) (bool, error) {
+	rt := a.runtimeBaseDir()
+	compFamily := filepath.Join(rt, "companion")
+	compCur := filepath.Join(compFamily, "current")
+	if _, err := os.Stat(compCur); err != nil {
+		return false, nil
+	}
+
+	var candidates []string
+	if variant != "" {
+		candidates = []string{variant}
+	} else {
+		probed := a.probeDeviceEnv().Variant
+		if probed == "B31" || probed == "B28" {
+			candidates = append(candidates, probed)
+		}
+		for _, fallback := range []string{"B31", "B28"} {
+			if fallback != probed {
+				candidates = append(candidates, fallback)
+			}
+		}
+	}
+
+	var matchedVariant, matchedStockDir string
+	var matchedHashes map[string]string
+	for _, cand := range candidates {
+		expected, err := a.loadFactoryWebHashes(cand, compCur)
+		if err != nil {
+			continue
+		}
+		stockDir, err := a.locateStockWebDir(expected)
+		if err != nil {
+			continue
+		}
+		matchedVariant = cand
+		matchedHashes = expected
+		matchedStockDir = stockDir
+		break
+	}
+	if matchedHashes == nil {
+		return false, errors.New("未找到与当前固件指纹匹配的原厂网页基线")
+	}
+
+	cacheTag := slotVersion(compFamily, "current")
+	if cacheTag == "" {
+		cacheTag = readSlotReceipt(compCur).Version
+	}
+	if cacheTag == "" {
+		cacheTag = "20261211-dualsim-1"
+	}
+
+	webDir := filepath.Join(a.dataBaseDir(), "u60-web")
+	webPubSlot := filepath.Join(compCur, "web-public")
+	if err := os.MkdirAll(webPubSlot, 0755); err != nil {
+		return false, err
+	}
+	targetDirs := []string{webPubSlot}
+	webPubLive := filepath.Join(webDir, "public")
+	if st, err := os.Stat(webPubLive); err == nil && st.IsDir() {
+		targetDirs = append(targetDirs, webPubLive)
+	}
+
+	changed := false
+	for _, asset := range orderedStockAssets(matchedHashes) {
+		raw, err := os.ReadFile(filepath.Join(matchedStockDir, asset))
+		if err != nil {
+			return changed, err
+		}
+		patched, err := patchWebAsset(asset, raw, matchedHashes[asset], cacheTag)
+		if err != nil {
+			return changed, err
+		}
+		for _, dir := range targetDirs {
+			target := filepath.Join(dir, asset)
+			if cur, err := os.ReadFile(target); err == nil && bytes.Equal(cur, patched) {
+				continue
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+				return changed, err
+			}
+			if err := atomicWrite(target, patched, 0644); err != nil {
+				return changed, err
+			}
+			changed = true
+		}
+	}
+
+	manifestName := "factory-web.sha256"
+	if matchedVariant == "B31" {
+		manifestName = "factory-web-B31.sha256"
+	}
+	var manifestBytes []byte
+	for _, src := range []string{
+		filepath.Join(compCur, "meta", manifestName),
+		filepath.Join(compCur, "web-extension", manifestName),
+		filepath.Join(webDir, manifestName),
+	} {
+		if b, err := os.ReadFile(src); err == nil && len(b) > 0 && len(b) <= 8192 {
+			manifestBytes = b
+			break
+		}
+	}
+	if len(manifestBytes) > 0 {
+		dstSums := filepath.Join(webDir, "factory.sha256")
+		curSums, err := os.ReadFile(dstSums)
+		if err != nil || !bytes.Equal(curSums, manifestBytes) {
+			if err := os.MkdirAll(webDir, 0755); err != nil {
+				return changed, err
+			}
+			if err := atomicWrite(dstSums, manifestBytes, 0600); err != nil {
+				return changed, err
+			}
+			changed = true
+		}
+	}
+
+	if changed {
+		for _, dir := range targetDirs {
+			if err := normalizePublicTreePerms(dir); err != nil {
+				return changed, err
+			}
+		}
+	}
+	return changed, nil
+}
+
+func runReconcileWeb(args []string) int {
+	fs := flag.NewFlagSet("reconcile-web", flag.ContinueOnError)
+	dataRoot := fs.String("data-root", "/data", "data root directory")
+	tmpRoot := fs.String("tmp-root", "/tmp", "tmp root directory")
+	stockDir := fs.String("stock-dir", "", "pristine stock web directory")
+	variant := fs.String("variant", "", "optional device variant override (B28|B31)")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	a := &App{
+		dataRoot:    *dataRoot,
+		tmpRoot:     *tmpRoot,
+		root:        filepath.Join(*dataRoot, "u60-clash"),
+		panelDir:    filepath.Join(*dataRoot, "u60-panel"),
+		stockWebDir: *stockDir,
+	}
+	if _, err := a.reconcileCurrentCompanionWebAssets(*variant); err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		return 1
+	}
+	return 0
 }

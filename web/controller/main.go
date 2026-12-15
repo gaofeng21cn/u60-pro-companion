@@ -1980,6 +1980,9 @@ func main() {
 	if len(os.Args) >= 2 && os.Args[1] == "--manifest-tool" {
 		os.Exit(runManifestTool(os.Args[2:]))
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "--reconcile-web" {
+		os.Exit(runReconcileWeb(os.Args[2:]))
+	}
 	result := func() M {
 		dataRoot := "/data"
 		tmpRoot := "/tmp"

@@ -793,3 +793,147 @@ func TestPatchWebAssetHomeDualSimAndOptionalManifest(t *testing.T) {
 		t.Fatal("expected unknown stock asset entry to be rejected")
 	}
 }
+
+func TestReconcileCurrentCompanionWebAssetsHealsMissingHomeJS(t *testing.T) {
+	base := t.TempDir()
+	dataDir := filepath.Join(base, "data")
+	tmpDir := filepath.Join(base, "tmp")
+	stockDir := filepath.Join(tmpDir, "u60-stock-web")
+	compSlot := filepath.Join(dataDir, "u60-runtime", "companion", "versions", "0.3.4")
+	webDir := filepath.Join(dataDir, "u60-web")
+	webPubLive := filepath.Join(webDir, "public")
+	webPubSlot := filepath.Join(compSlot, "web-public")
+	metaDir := filepath.Join(compSlot, "meta")
+
+	for _, d := range []string{stockDir, metaDir, webPubSlot, webPubLive} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stockIndex := []byte("<html><head></head><body><ul class=\"main-navigation-list\"><li class=\"stock\"><ul class=\"nested\"><li>1</li></ul></li></ul><script data-main=\"js/main\"></script></body></html>")
+	stockMain := []byte("require.config({paths:{app:'js/app'}});")
+	stockMenu := []byte("define(function(){return[{hash:'#home'}];});")
+	stockHome := []byte(`if(` + homeDualSimOld + `{}`)
+	stockFiles := map[string][]byte{
+		"index.html":                   stockIndex,
+		"js/main.js":                   stockMain,
+		"js/config/ufi/U60Pro/menu.js": stockMenu,
+		"js/auth/home.js":              stockHome,
+	}
+	for rel, raw := range stockFiles {
+		p := filepath.Join(stockDir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, raw, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	manifest := fmt.Sprintf("%s  index.html\n%s  js/main.js\n%s  js/config/ufi/U60Pro/menu.js\n%s  js/auth/home.js\n",
+		sha(stockIndex), sha(stockMain), sha(stockMenu), sha(stockHome))
+	if err := os.WriteFile(filepath.Join(metaDir, "factory-web-B31.sha256"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an older 3-asset factory.sha256 left behind before self-heal.
+	legacySums := fmt.Sprintf("%s  index.html\n%s  js/main.js\n%s  js/config/ufi/U60Pro/menu.js\n",
+		sha(stockIndex), sha(stockMain), sha(stockMenu))
+	if err := os.WriteFile(filepath.Join(webDir, "factory.sha256"), []byte(legacySums), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicSymlink(filepath.Join("versions", "0.3.4"), filepath.Join(dataDir, "u60-runtime", "companion", "current")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an older companion binary staging 0.3.4 with only the 3 legacy stock files.
+	for _, rel := range stockWebAssets {
+		patched, err := patchWebAsset(rel, stockFiles[rel], sha(stockFiles[rel]), "0.3.4")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{webPubSlot, webPubLive} {
+			dst := filepath.Join(dir, rel)
+			if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dst, patched, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	app := &App{
+		dataRoot:    dataDir,
+		tmpRoot:     tmpDir,
+		root:        filepath.Join(dataDir, "u60-clash"),
+		panelDir:    filepath.Join(dataDir, "u60-panel"),
+		stockWebDir: stockDir,
+		testDeviceEnv: func() DeviceUpdateEnv {
+			return DeviceUpdateEnv{Variant: "B31", FirmwareVersion: "BD_CNMU5250V1.0.0B31"}
+		},
+	}
+
+	changed, err := app.reconcileCurrentCompanionWebAssets("")
+	if err != nil || !changed {
+		t.Fatalf("expected reconcileCurrentCompanionWebAssets to heal missing home.js (changed=%v, err=%v)", changed, err)
+	}
+
+	for _, p := range []string{
+		filepath.Join(webPubSlot, "js", "auth", "home.js"),
+		filepath.Join(webPubLive, "js", "auth", "home.js"),
+	} {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("expected %s to exist after reconcile: %v", p, err)
+		}
+		if st.Mode().Perm() != 0644 {
+			t.Fatalf("expected 0644 on %s, got %o", p, st.Mode().Perm())
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "sim2_states") || strings.Contains(string(b), "location.reload") {
+			t.Fatalf("unexpected reconciled content in %s: %s", p, b)
+		}
+	}
+	sumsAfter, err := os.ReadFile(filepath.Join(webDir, "factory.sha256"))
+	if err != nil || !strings.Contains(string(sumsAfter), "js/auth/home.js") {
+		t.Fatalf("expected factory.sha256 to include js/auth/home.js, got: %s (err=%v)", sumsAfter, err)
+	}
+
+	changedAgain, err := app.reconcileCurrentCompanionWebAssets("")
+	if err != nil || changedAgain {
+		t.Fatalf("expected idempotent second reconcile (changed=%v, err=%v)", changedAgain, err)
+	}
+
+	// Corrupt stock js/auth/home.js in an isolated temp root and ensure reconcile fails closed.
+	badBase := t.TempDir()
+	badData := filepath.Join(badBase, "data")
+	badTmp := filepath.Join(badBase, "tmp")
+	badStock := filepath.Join(badTmp, "u60-stock-web")
+	badSlot := filepath.Join(badData, "u60-runtime", "companion", "versions", "0.3.4")
+	badPub := filepath.Join(badData, "u60-web", "public")
+	for _, d := range []string{badStock, filepath.Join(badSlot, "meta"), filepath.Join(badSlot, "web-public"), badPub} {
+		_ = os.MkdirAll(d, 0755)
+	}
+	for rel, raw := range stockFiles {
+		dst := filepath.Join(badStock, rel)
+		_ = os.MkdirAll(filepath.Dir(dst), 0755)
+		if rel == "js/auth/home.js" {
+			raw = []byte("corrupted stock home.js")
+		}
+		_ = os.WriteFile(dst, raw, 0644)
+	}
+	_ = os.WriteFile(filepath.Join(badSlot, "meta", "factory-web-B31.sha256"), []byte(manifest), 0600)
+	_ = atomicSymlink(filepath.Join("versions", "0.3.4"), filepath.Join(badData, "u60-runtime", "companion", "current"))
+
+	badApp := &App{dataRoot: badData, tmpRoot: badTmp, stockWebDir: badStock}
+	if _, err := badApp.reconcileCurrentCompanionWebAssets("B31"); err == nil {
+		t.Fatal("expected corrupted stock home.js to fail B31 reconcile")
+	}
+	if _, err := os.Stat(filepath.Join(badPub, "js", "auth", "home.js")); !os.IsNotExist(err) {
+		t.Fatal("expected home.js not to be written when stock verification fails")
+	}
+}

@@ -11,6 +11,7 @@ layer="${U60_WEB_PUBLIC_LAYER:-/data/u60-web/public}"
 factory_sums="${U60_WEB_FACTORY_SUMS:-/data/u60-web/factory.sha256}"
 view="${U60_WEB_OVERLAY_VIEW:-/tmp/u60-webroot}"
 mounts_file="${U60_PROC_MOUNTS:-/proc/mounts}"
+web_ctl="${U60_WEB_CONTROL_BIN:-/data/u60-panel/panel-web-control}"
 
 mounted() { awk -v target="$1" '$2==target {found=1} END {exit !found}' "$mounts_file"; }
 
@@ -62,6 +63,15 @@ do_start() {
   exit 0
  fi
  preserve_stock
+ if [ -x "$web_ctl" ] && [ "${U60_WEB_SKIP_RECONCILE:-0}" != "1" ]; then
+  reconcile_stock="$root"
+  if mounted "$stock"; then
+   reconcile_stock="$stock"
+  elif [ -d "/rom/usr/zte_web/web" ]; then
+   reconcile_stock="/rom/usr/zte_web/web"
+  fi
+  "$web_ctl" --reconcile-web --stock-dir "$reconcile_stock" >/dev/null 2>&1 || true
+ fi
  # OTA/firmware changes fail closed to the original stock website.
  verify_stock || exit 1
  lower_stock="$root"
