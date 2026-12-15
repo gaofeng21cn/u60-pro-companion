@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "u60-esim"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "libc",
  "serde",
