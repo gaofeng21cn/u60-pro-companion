@@ -22,7 +22,7 @@
 
 ## eSIM 来源与许可
 
-本轮网络功能吸收了以下固定上游实现的接口模式，未复制其完整程序或替换本项目 owner：SadykovIV/ZTE_U60Pro（MIT，电脑网络代联网）、GodBlessAmerica/zte-u60pro-proxy-mode（MIT，MAC 策略）、huiyi9420/xiaohaiguan（MIT，Mihomo TPROXY/诊断）和 czwstc/MU5250-Wireguard（MIT，单 Peer WireGuard 导入）。对应提交、吸收位置和适配差异见 [开源吸收对照](UPSTREAM-LEARNING.md)。
+本轮网络功能吸收了以下固定上游实现的接口模式，未复制其完整程序或替换本项目 owner：SadykovIV/ZTE_U60Pro（MIT，电脑网络代联网）、GodBlessAmerica/zte-u60pro-proxy-mode（MIT，MAC 策略）、huiyi9420/xiaohaiguan（MIT，Mihomo TPROXY/诊断）和 czwstc/MU5250-Wireguard（MIT，单 Peer WireGuard 导入）。对应提交、吸收位置和适配差异见 [开源吸收对照](docs/UPSTREAM-LEARNING.md)。
 
 - `esim-agent/src/esim.rs`、`lpac.rs`、`qmi.rs` 和 `process_runner.rs` 适配自 [acloudpeng/U60Pro-OpenUI](https://github.com/acloudpeng/U60Pro-OpenUI/tree/7bb9bb62e046f2c8ff272d0069cf58b2cb912564)，固定参考提交 `7bb9bb62e046f2c8ff272d0069cf58b2cb912564`。原版权与 MIT 许可完整保留在 `licenses/OpenUI-MIT.txt`。本项目只复用 eUICC 协议桥与其有界子进程工具，没有安装对方的网页、启动项或设备服务。
 - `lpac` 来自 [estkme-group/lpac v2.3.0](https://github.com/estkme-group/lpac/tree/c2fcf5e4b21c712d54e35a11da2ad9ad134fb821)，含上述 OpenUI 的 9 个补丁。AGPL-3.0-only、libeuicc 的 LGPL-2.1-only、cJSON 的 MIT 文本与出处见 `licenses/lpac/`。安装包携带精确源码归档、补丁与构建脚本，独立二进制位于 `/data/u60-panel/lpac`。
