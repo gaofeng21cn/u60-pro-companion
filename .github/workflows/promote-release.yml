@@ -19,6 +19,7 @@ jobs:
   verify:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       tag: ${{ steps.qualification.outputs.tag }}
     steps:
@@ -78,10 +79,12 @@ jobs:
           name: u60-qualified-publication-${{ github.run_id }}
           path: ${{ runner.temp }}/candidate
           if-no-files-found: error
+          retention-days: 14
   publish:
     needs: verify
     environment: device-release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
